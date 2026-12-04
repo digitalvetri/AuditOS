@@ -37,7 +37,6 @@ const APPROVAL_CODES: string[] = [
   'workstation.quotation.approve',
   'workstation.document.verify',
   'workstation.invoice.credit',
-  'workstation.invoice.cancel',
   'workstation.gst.portal.reveal',
   'workstation.gst.portal.manage',
   'workstation.tds.portal.reveal',
@@ -49,6 +48,9 @@ const APPROVAL_CODES: string[] = [
 /** Sign and decide for the firm: partners (Admin, Super Admin). */
 const PARTNER_CODES: string[] = [
   'workstation.audit.sign',
+  // Cancelling a sent invoice (e.g. a dual invoice was created by mistake)
+  // is a book-correcting action — partner tier, not Senior Associate.
+  'workstation.invoice.cancel',
   'workstation.invoice.refund',
   'workstation.compliance.firm',
   'tools.audit_automation.bookkeeping.year.close',
