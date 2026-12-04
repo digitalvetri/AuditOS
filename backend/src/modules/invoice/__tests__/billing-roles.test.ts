@@ -10,8 +10,10 @@ import { istToday } from '../../../lib/dates.js'
  * Billing powers by role (roles from setupRoles):
  *  - Associate and Intern draft and send invoices for their clients, record
  *    payments and draft credit notes;
- *  - issuing / cancelling a credit note, cancelling an invoice and approving a
- *    quotation take a Senior Associate (or a partner);
+ *  - issuing / cancelling a credit note and approving a quotation take a
+ *    Senior Associate (or a partner);
+ *  - cancelling a sent invoice takes a partner (Admin, Super Admin): it is a
+ *    book-correcting action for cases like a dual invoice raised by mistake;
  *  - a refund takes a partner, and is capped at the cash actually received:
  *    the TDS portion is paid back only with an explicit, audited include_tds.
  */
@@ -106,7 +108,7 @@ describe('day-to-day billing stays with Associate and Intern', () => {
   })
 })
 
-describe('credit notes, cancellation and quotation approval: Senior Associate and above', () => {
+describe('credit notes and quotation approval: Senior Associate and above', () => {
   it('Associate and Intern are refused, and nothing changes', async () => {
     for (const code of ['employee', 'intern'] as const) {
       const inv = await sentInvoice(who.employee)
@@ -114,6 +116,7 @@ describe('credit notes, cancellation and quotation approval: Senior Associate an
       expect((await api(`/api/credit-notes/${cn}/issue`, who[code], { method: 'POST' })).status, code).toBe(403)
       expect((await prisma.creditNote.findUniqueOrThrow({ where: { id: cn } })).status).toBe('draft')
 
+      // Cancel is partner-only now — see the "invoice cancellation" describe below.
       expect((await api(`/api/invoices/${inv.id}/cancel`, who[code], { method: 'POST', body: { reason: 'x' } })).status, code).toBe(403)
       expect((await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } })).status).not.toBe('cancelled')
 
@@ -133,14 +136,25 @@ describe('credit notes, cancellation and quotation approval: Senior Associate an
     expect((await api(`/api/credit-notes/${cn}/cancel`, who.dept_manager, { method: 'POST', body: { reason: 'x' } })).status).toBe(200)
   })
 
-  it('a Senior Associate issues, cancels and approves', async () => {
+  it('a Senior Associate issues credit notes and approves quotations', async () => {
     const inv = await sentInvoice(who.employee)
     const cn = await draftCredit(who.employee, inv.id, 1_000_00)
     expect((await api(`/api/credit-notes/${cn}/issue`, who.dept_manager, { method: 'POST' })).status).toBe(200)
-    const other = await sentInvoice(who.employee)
-    expect((await api(`/api/invoices/${other.id}/cancel`, who.dept_manager, { method: 'POST', body: { reason: 'raised twice' } })).status).toBe(200)
     const q = await prisma.quotation.create({ data: { organisationId: orgId, quotationCode: uid('QT'), clientId, subject: 'Audit', quoteDate: '2026-08-01', validUntil: '2026-12-31', status: 'sent' } })
     expect((await api(`/api/quotations/${q.id}/accept`, who.dept_manager, { method: 'POST', body: {} })).status).toBe(200)
+  })
+})
+
+describe('invoice cancellation: partners only', () => {
+  it('Associate, Intern and Senior Associate are refused; a partner cancels', async () => {
+    for (const code of ['employee', 'intern', 'dept_manager'] as const) {
+      const inv = await sentInvoice(who.employee)
+      expect((await api(`/api/invoices/${inv.id}/cancel`, who[code], { method: 'POST', body: { reason: 'raised twice' } })).status, code).toBe(403)
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } })).status).not.toBe('cancelled')
+    }
+    const partnerInv = await sentInvoice(who.employee)
+    expect((await api(`/api/invoices/${partnerInv.id}/cancel`, who.md, { method: 'POST', body: { reason: 'raised twice' } })).status).toBe(200)
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: partnerInv.id } })).status).toBe('cancelled')
   })
 })
 
