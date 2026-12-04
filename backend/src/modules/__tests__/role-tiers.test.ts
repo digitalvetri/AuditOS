@@ -60,14 +60,15 @@ describe('Role-tier defaults', () => {
   it('the tier modules hold the codes that separate the roles', () => {
     expect(APPROVALS).toEqual(expect.arrayContaining([
       'workstation.audit.review', 'workstation.quotation.approve', 'workstation.document.verify',
-      'workstation.invoice.credit', 'workstation.invoice.cancel',
+      'workstation.invoice.credit',
       'workstation.gst.portal.reveal', 'workstation.tds.portal.reveal', 'workstation.registration.portal.reveal',
       'workstation.gst.portal.manage', 'workstation.tds.portal.manage', 'workstation.registration.portal.manage',
       'tools.audit_automation.bookkeeping.year.manage',
     ]))
+    expect(APPROVALS).not.toContain('workstation.invoice.cancel')
     expect(PARTNER.sort()).toEqual([
       'tools.audit_automation.bookkeeping.year.close', 'workstation.audit.sign',
-      'workstation.compliance.firm', 'workstation.invoice.refund',
+      'workstation.compliance.firm', 'workstation.invoice.cancel', 'workstation.invoice.refund',
     ])
     expect(moduleCodes('workstation')).not.toContain('workstation.audit.sign')
     expect(moduleCodes('tools')).not.toContain('tools.audit_automation.bookkeeping.year.close')

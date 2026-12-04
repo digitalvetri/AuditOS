@@ -425,8 +425,10 @@ export const MATRIX: Record<RoleCode, Grant[]> = {
     { permission: 'books.settings', scope: 'organisation' },
     { permission: 'books.reports', scope: 'organisation' },
     { permission: 'books.accountant', scope: 'organisation' },
+    // Review & approvals tier — no partner sign-off.
+    // Invoice cancel is intentionally NOT here: cancelling a sent invoice is
+    // a partner-only correction (see backend rbac/modules.ts PARTNER_CODES).
     { permission: 'workstation.invoice.credit', scope: 'organisation' },
-    { permission: 'workstation.invoice.cancel', scope: 'organisation' },
     { permission: 'workstation.gst.portal.manage', scope: 'organisation' },
     { permission: 'workstation.tds.portal.manage', scope: 'organisation' },
     { permission: 'workstation.registration.portal.manage', scope: 'organisation' },
@@ -459,6 +461,9 @@ export const MATRIX: Record<RoleCode, Grant[]> = {
     { permission: 'reports.hr', scope: 'organisation' },
     { permission: 'audit.read.hr', scope: 'organisation' },
     { permission: 'settings.manage', scope: 'organisation' },
+    // Partner tier — Admin signs off on book corrections (invoice cancel,
+    // refund, firm-level compliance). See backend rbac/modules.ts PARTNER_CODES.
+    { permission: 'workstation.invoice.cancel', scope: 'organisation' },
   ],
   finance_admin: [
     { permission: 'profile.read', scope: 'self' },
