@@ -18,6 +18,7 @@ const LeadDetailPage = lazy(() => import('@/pages/workstation/LeadDetail').then(
 const ClientsPage = lazy(() => import('@/pages/workstation/Clients').then((m) => ({ default: m.ClientsPage })));
 const ClientWorkspacePage = lazy(() => import('@/pages/workstation/ClientWorkspace').then((m) => ({ default: m.ClientWorkspacePage })));
 const ServicesPage = lazy(() => import('@/pages/workstation/Services').then((m) => ({ default: m.ServicesPage })));
+const TeamPage = lazy(() => import('@/pages/workstation/Team').then((m) => ({ default: m.TeamPage })));
 const FollowUpsPage = lazy(() => import('@/pages/workstation/FollowUps').then((m) => ({ default: m.FollowUpsPage })));
 const WorkstationCalendarPage = lazy(() => import('@/pages/workstation/Calendar').then((m) => ({ default: m.WorkstationCalendarPage })));
 const WorkstationDocumentsPage = lazy(() => import('@/pages/workstation/Documents').then((m) => ({ default: m.DocumentsPage })));
@@ -327,6 +328,7 @@ export default function App() {
               <Route path="workstation/clients/:id" element={<ClientWorkspacePage />} />
               <Route path="workstation/clients/:id/:tab" element={<ClientWorkspacePage />} />
               <Route path="workstation/services" element={<ServicesPage />} />
+              <Route path="workstation/team" element={<TeamPage />} />
               {/* TDS module — copied from GST structure, wins over the
                   :category catch-all below. */}
               <Route path="workstation/services/tds" element={<TdsServicesLanding />} />

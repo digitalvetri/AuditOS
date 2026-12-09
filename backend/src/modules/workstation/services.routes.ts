@@ -69,6 +69,148 @@ servicesRouter.get('/', handler(async (req, res) => {
 }))
 
 /**
+ * GET /api/services/by-employee — the Team grid.
+ *
+ * One row per employee with counts per status, plus an overdue tally and a
+ * total. An "Unassigned" bucket is appended when the scope can see any
+ * assignee-less service.
+ *
+ * Counting rule: a service shows up for both its assignee AND its manager.
+ * That matches how `/api/services?employee_id=X` already works (OR across
+ * assignee and manager) — anything else would make the grid count disagree
+ * with the list the user lands on when they click the number.
+ *
+ * Service and due-date filters are reused from GET /api/services so the grid
+ * and the list stay in step when drilled into. At `self` scope the grid is a
+ * single row for the caller; otherwise it is every active employee the
+ * caller may see (which, with `clients.view_all`, is the whole firm).
+ */
+servicesRouter.get('/by-employee', handler(async (req, res) => {
+  const session = requireSession(req)
+  const scope = requireWorkstation(session, 'workstation.service.read', 'workstation.service.manage')
+
+  const serviceId = typeof req.query.service_id === 'string' ? req.query.service_id : null
+  const due = typeof req.query.due === 'string' ? req.query.due : null
+  const today = new Date().toISOString().slice(0, 10)
+  const inSevenDays = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10)
+
+  const where = {
+    ...alive,
+    ...(await clientScopeWhere(session, scope)),
+    ...(serviceId ? { serviceId } : {}),
+    ...(due === 'overdue'
+      ? { dueDate: { lt: today }, status: { notIn: ['completed', 'on_hold'] } }
+      : {}),
+    ...(due === 'soon' ? { dueDate: { gte: today, lte: inSevenDays } } : {}),
+  }
+
+  // Select-only read, tallied in JS. A groupBy can't express "either assignee
+  // OR manager" without double work, so this is simpler AND matches the
+  // Services list's OR filter exactly (same service counted for both roles).
+  const [services, visibleEmployees] = await Promise.all([
+    prisma.clientService.findMany({
+      where,
+      select: { assignedEmployeeId: true, managerId: true, status: true, dueDate: true },
+    }),
+    // At self scope the grid is just the caller; at any wider scope we list
+    // every active employee so an empty row shows for anyone with nothing on
+    // their plate (which is often exactly who the admin is looking for).
+    scope === 'self'
+      ? session.employeeId
+        ? prisma.employee.findMany({
+            where: { id: session.employeeId, ...alive },
+            select: { id: true, fullName: true, employeeCode: true, designation: { select: { name: true } } },
+          })
+        : Promise.resolve([])
+      : prisma.employee.findMany({
+          where: { ...alive, status: { not: 'inactive' } },
+          select: { id: true, fullName: true, employeeCode: true, designation: { select: { name: true } } },
+          orderBy: { employeeCode: 'asc' },
+        }),
+  ])
+
+  type Row = { counts: Record<string, number>; total: number; overdue: number }
+  const emptyCounts = (): Record<string, number> => {
+    const c: Record<string, number> = {}
+    for (const s of SERVICE_STATUSES) c[s] = 0
+    return c
+  }
+  const perEmployee = new Map<string, Row>()
+  const touch = (id: string): Row => {
+    let row = perEmployee.get(id)
+    if (!row) { row = { counts: emptyCounts(), total: 0, overdue: 0 }; perEmployee.set(id, row) }
+    return row
+  }
+  for (const e of visibleEmployees) touch(e.id)
+
+  for (const s of services) {
+    const isOverdue = !!s.dueDate && s.dueDate < today && s.status !== 'completed' && s.status !== 'on_hold'
+    // Every employee with a role on the service: a service with assignee=A
+    // and manager=B counts for both A and B. De-duplicated so a service that
+    // names the same person twice (assignee = manager) is only counted once.
+    const keys = new Set<string>()
+    if (s.assignedEmployeeId) keys.add(s.assignedEmployeeId)
+    else if (!s.managerId) keys.add('__unassigned__')
+    if (s.managerId) keys.add(s.managerId)
+
+    for (const k of keys) {
+      const row = touch(k)
+      if (row.counts[s.status] !== undefined) row.counts[s.status]! += 1
+      row.total += 1
+      if (isOverdue) row.overdue += 1
+    }
+  }
+
+  const rows = visibleEmployees.map((e) => {
+    const r = perEmployee.get(e.id) ?? { counts: emptyCounts(), total: 0, overdue: 0 }
+    return {
+      employee_id: e.id,
+      full_name: e.fullName,
+      employee_code: e.employeeCode,
+      designation: e.designation?.name ?? '',
+      counts: r.counts,
+      total: r.total,
+      overdue: r.overdue,
+    }
+  })
+  const unassigned = perEmployee.get('__unassigned__')
+  if (unassigned && unassigned.total > 0) {
+    rows.push({
+      employee_id: '',
+      full_name: 'Unassigned',
+      employee_code: '',
+      designation: '',
+      counts: unassigned.counts,
+      total: unassigned.total,
+      overdue: unassigned.overdue,
+    })
+  }
+
+  // Totals row. Summed across visible people — so if a service lists the
+  // same person as both assignee and manager it is counted once, but a
+  // service with assignee=A and manager=B is counted twice in the total.
+  // That matches the per-row tallies above and reads as "staff-touches",
+  // which is what the admin cares about on this screen.
+  const totals = emptyCounts()
+  let grandTotal = 0
+  let grandOverdue = 0
+  for (const r of rows) {
+    for (const s of SERVICE_STATUSES) totals[s]! += r.counts[s] ?? 0
+    grandTotal += r.total
+    grandOverdue += r.overdue
+  }
+
+  ok(res, {
+    statuses: [...SERVICE_STATUSES],
+    rows,
+    totals,
+    grand_total: grandTotal,
+    grand_overdue: grandOverdue,
+    scope,
+  })
+}))
+
+/**
  * PATCH /api/services/:id — the service lifecycle (§7.4).
  *
  * Reaching `completed` also updates the parent client's status, in the same

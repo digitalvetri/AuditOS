@@ -5,6 +5,7 @@ import type {
   Activity, AssignableEmployee, ClientDetail, ClientDocument, ClientListItem,
   ClientService, DashboardResponse, DocumentCategory, EwayResponse, FollowUp,
   GstProfile, Lead, ListResponse, SearchResponse, ServiceCatalogItem, Task,
+  TeamGridResponse,
   ClientDocumentFolders, OrganizationDocuments, OrganizationOverview,
   ClientShareLink, ClientPortalDocuments,
 } from './types';
@@ -140,6 +141,13 @@ export const workstationApi = {
   // ── Services ────────────────────────────────────────────────────────────
   listServices: (f: ServiceFilters = {}) =>
     api.get<ListResponse<ClientService>>(`/api/services${qs({ ...f })}`),
+  /**
+   * The Team grid — employees × status counts, scoped the same way as
+   * listServices. `service_id` and `due` narrow both the counts and the links
+   * so a drill-in stays in step.
+   */
+  teamGrid: (f: Pick<ServiceFilters, 'service_id' | 'due'> = {}) =>
+    api.get<TeamGridResponse>(`/api/services/by-employee${qs({ ...f })}`),
   clientServices: (clientId: string) =>
     api.get<ListResponse<ClientService>>(`/api/clients/${clientId}/services`),
   addClientService: (clientId: string, input: Record<string, unknown>) =>

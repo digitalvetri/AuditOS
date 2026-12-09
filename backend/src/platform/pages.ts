@@ -73,6 +73,7 @@ export const PAGES: PageDef[] = [
   { key: 'audit_trail', block: 'official_docs', perms: ['audit.read.'] },
   // Workstation
   { key: 'ws_overview', block: 'workstation', grant: ['workstation.access'] },
+  { key: 'team', block: 'workstation', api: ['/api/services/by-employee'], grant: SERVICE },
   { key: 'tasks', block: 'workstation', perms: ['workstation.task.'] },
   { key: 'registration', block: 'workstation', api: ['/api/registrations', '/api/partnership', '/api/gst-registration'], grant: SERVICE },
   { key: 'gst_filing', block: 'workstation', perms: ['workstation.gst.'], api: ['/api/gstr1', '/api/gstr2b', '/api/gstr3b', '/api/gst-portal'],
