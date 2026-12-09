@@ -115,7 +115,7 @@ function Body({ inv }: { inv: Invoice }) {
   const navigate = useNavigate();
   const { session } = useAuth();
   const mayWrite = can(session?.role.code, 'workstation.invoice.manage', 'self');
-  // Role tiers: cancelling needs a Senior Associate, a refund a partner.
+  // Role tiers: cancelling needs an Admin or a partner, a refund a partner.
   const mayCancel = can(session?.role.code, 'workstation.invoice.cancel', 'self');
   const mayRefund = can(session?.role.code, 'workstation.invoice.refund', 'self');
   const [payOpen, setPayOpen] = useState(false);
@@ -890,7 +890,7 @@ function InvoiceActionsMenu({ inv, mayWrite, pdfBusy, onDownload, onWhatsApp, on
             </button>
           )}
           <button type="button" className={item(!mayCancel || st === 'cancelled' || st === 'paid')} disabled={!mayCancel || st === 'cancelled' || st === 'paid'}
-            title={!mayCancel ? 'Cancelling an invoice needs a Senior Associate or a partner' : st === 'cancelled' ? 'Already cancelled' : st === 'paid' ? 'A paid invoice cannot be cancelled' : undefined} onClick={act(onCancel)}>
+            title={!mayCancel ? 'Cancelling an invoice needs an Admin or a partner' : st === 'cancelled' ? 'Already cancelled' : st === 'paid' ? 'A paid invoice cannot be cancelled' : undefined} onClick={act(onCancel)}>
             <Ban size={14} /> Cancel invoice
           </button>
           <div className="my-1 border-t border-neutral-200" />
