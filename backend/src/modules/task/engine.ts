@@ -194,15 +194,27 @@ export async function startTask(taskId: string, actor: TaskActor, now: Date = ne
  * PAUSE — close the running session and bank the time worked so far.
  * Paused time is never counted as work: it is simply the stretch with no
  * open session, and falls out of elapsed-minus-actual.
+ *
+ * `kind` labels why the pause happened: 'pause' is a work blocker (waiting
+ * on the client, stuck), 'break' is personal time (lunch, tea). The two
+ * share the same status transition and the same minutes math — the only
+ * difference is the `closedBy` on the session that just ended and a `kind`
+ * mark on the audit row, so reports can split break time from pause time
+ * without a new table or a second status.
  */
-export async function pauseTask(taskId: string, actor: TaskActor, now: Date = new Date()) {
+export type PauseKind = 'pause' | 'break'
+
+// `now` stays as the 3rd arg to keep every existing caller (routes and the
+// time-tracking test suite) working unchanged. `kind` is appended so a route
+// that wants break records it as the fourth arg.
+export async function pauseTask(taskId: string, actor: TaskActor, now: Date = new Date(), kind: PauseKind = 'pause') {
   return prisma.$transaction(async (tx) => {
     const task = await loadForAction(tx, taskId, actor)
     const from = normaliseStatus(task.status)
     if (from === 'paused') return task
     assertTransition(from, 'paused')
 
-    await closeOpenSession(tx, taskId, now, 'pause')
+    await closeOpenSession(tx, taskId, now, kind)
     const totals = await recomputeTotals(tx, taskId, now)
     const updated = await tx.task.update({
       where: { id: taskId },
@@ -211,7 +223,7 @@ export async function pauseTask(taskId: string, actor: TaskActor, now: Date = ne
     await audit(tx, {
       taskId, action: 'task_paused', session: actor.session,
       oldStatus: task.status, newStatus: 'paused',
-      meta: { at: now.toISOString(), actual_minutes: totals.actualMinutes },
+      meta: { at: now.toISOString(), actual_minutes: totals.actualMinutes, kind },
     })
     return updated
   })

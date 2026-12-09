@@ -238,6 +238,16 @@ tasksRouter.post('/:id/pause', handler(async (req, res) => {
   ok(res, await TaskService.get(session, scope, req.params.id))
 }))
 
+// BREAK — shares pause's transition and minutes math; the session is closed
+// with `closedBy: 'break'` and the audit meta carries `kind: 'break'` so a
+// report can split break time from pause time without a second status.
+tasksRouter.post('/:id/break', handler(async (req, res) => {
+  const session = requireSession(req)
+  const scope = requireWorkstation(session, 'workstation.task.read')
+  await pauseTask(req.params.id, await actorOf(session, scope), new Date(), 'break')
+  ok(res, await TaskService.get(session, scope, req.params.id))
+}))
+
 tasksRouter.post('/:id/resume', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.task.read')

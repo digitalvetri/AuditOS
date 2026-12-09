@@ -166,6 +166,8 @@ export const tasksApi = {
   // The clock. No body carries a time.
   start: (id: string) => api.post<TaskDetail>(`/api/tasks/${id}/start`, {}),
   pause: (id: string) => api.post<TaskDetail>(`/api/tasks/${id}/pause`, {}),
+  /** Break — like pause, but the session is labelled 'break' so reports can split personal time from work blockers. Resume works the same. */
+  break: (id: string) => api.post<TaskDetail>(`/api/tasks/${id}/break`, {}),
   resume: (id: string) => api.post<TaskDetail>(`/api/tasks/${id}/resume`, {}),
   complete: (id: string, note?: string) => api.post<TaskDetail>(`/api/tasks/${id}/complete`, { note: note ?? null }),
   cancel: (id: string, reason?: string) => api.post<TaskDetail>(`/api/tasks/${id}/cancel`, { reason: reason ?? null }),
