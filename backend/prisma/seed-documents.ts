@@ -189,16 +189,6 @@ const INVOICES: InvoiceSeed[] = [
       { serviceId: 'svc-gst-filing', itemName: 'GST Filing Retainer', description: 'GSTR-1 and GSTR-3B', hsnSac: '998222', ratePaise: rupees(5_000) },
     ],
   },
-  {
-    n: '10', clientId: 'cli-1004', date: -1, terms: 'net_30', status: 'draft',
-    items: [
-      { serviceId: 'svc-inc', itemName: 'Company Incorporation — Professional Fee', description: 'SPICe+ Part A and Part B, AGILE-PRO', hsnSac: '998231', ratePaise: rupees(32_000) },
-      { itemName: 'Stamp duty and name reservation (reimbursement)', description: 'Paid to MCA at actuals', hsnSac: '998231', ratePaise: rupees(4_800), gstRatePercent: 0 },
-      // 5% is the slab whose intra-state half is 2.5% — not a whole percent,
-      // which is exactly the case HALF_RATE_BPS exists to get right.
-      { itemName: 'Courier and printing', description: 'Certified copies dispatched to the registered office', hsnSac: '996812', ratePaise: rupees(950), gstRatePercent: 5 },
-    ],
-  },
 ]
 
 async function seedInvoices(): Promise<number> {
@@ -429,14 +419,6 @@ const QUOTATIONS: QuotationSeed[] = [
     date: -18, validDays: 21, status: 'sent',
     items: [
       { serviceId: 'svc-itr', description: 'Income Tax Return — ITR-3', detail: 'Including capital gains schedule', unitRatePaise: rupees(9_500), frequency: 'Yearly' },
-    ],
-  },
-  {
-    n: '10', leadId: 'lead-1006', subject: 'Private limited company incorporation',
-    date: -9, validDays: 30, status: 'sent',
-    items: [
-      { serviceId: 'svc-inc', description: 'Company Incorporation', detail: 'SPICe+ Part A and B, AGILE-PRO, two DSCs', unitRatePaise: rupees(32_000), frequency: 'One-Time' },
-      { description: 'Government fee and stamp duty (at actuals)', unitRatePaise: rupees(6_800), gstRatePercent: 0, frequency: 'One-Time' },
     ],
   },
 ]
