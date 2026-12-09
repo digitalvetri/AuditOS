@@ -566,7 +566,7 @@ Against the eight existing employees, per D2.
 
 | Set | Contents |
 |---|---|
-| Services | 9 catalog rows: GST Filing · GST Registration · TDS · Income Tax Filing · E-way Bill · E-invoice · Bookkeeping · Company Incorporation · Other |
+| Services | 8 catalog rows: GST Filing · GST Registration · TDS · Income Tax Filing · E-way Bill · E-invoice · Bookkeeping · Other |
 | Leads | 20 — new 4 · contacted 3 · requirement identified 2 · quote sent 2 · negotiation 1 · **won 5 (all converted)** · lost 3 |
 | Clients | 12 with unique `CLI-1001…1012`; 5 carry `sourceLeadId`, 7 pre-date the lead pipeline; mixed statuses; real GSTIN/PAN shapes |
 | ClientServices | ~26 spanning all nine statuses; some due soon, some overdue |
