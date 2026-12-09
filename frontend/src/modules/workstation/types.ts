@@ -476,6 +476,30 @@ export interface DashboardResponse {
   };
 }
 
+/**
+ * The Team grid — every employee with open work, one row of status counts
+ * each. "Unassigned" shows up as a row (with an empty employee_id) only when
+ * the scope can see any assignee-less services.
+ */
+export interface TeamGridRow {
+  employee_id: string;
+  full_name: string;
+  employee_code: string;
+  designation: string;
+  counts: Record<string, number>;
+  total: number;
+  overdue: number;
+}
+
+export interface TeamGridResponse {
+  statuses: string[];
+  rows: TeamGridRow[];
+  totals: Record<string, number>;
+  grand_total: number;
+  grand_overdue: number;
+  scope: Scope;
+}
+
 export interface SearchResponse {
   query: string;
   /** Invoice numbers, quotation codes and audit codes — present when the caller may read that register. */

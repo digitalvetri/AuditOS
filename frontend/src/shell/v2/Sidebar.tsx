@@ -217,6 +217,7 @@ export function buildNav(
   // ── Workstation: the filing and audit work itself ──
   const workstation: NavItem[] = [
     { page: 'ws_overview', to: '/workstation', label: 'Overview', icon: LayoutGrid, end: true, visible: allow('workstation.access') },
+    { page: 'team',        to: '/workstation/team', label: 'Team', icon: Users, visible: services },
     { page: 'tasks',       to: '/workstation/tasks', label: 'Tasks', icon: ListChecks, visible: allow('workstation.task.read') },
     { page: 'registration', to: '/workstation/services/registration', label: 'Registration', icon: Landmark, visible: services,
       children: REGISTRATION_SERVICES.map((r) => ({ to: `/workstation/services/registration/${r.slug}`, label: r.name })) },
