@@ -16,7 +16,8 @@ export async function seedWorkstation(prisma: PrismaClient, orgId: string) {
     { id: 'svc-eway', code: 'EWAY_BILL', name: 'E-way Bill', sortOrder: 6 },
     { id: 'svc-einvoice', code: 'E_INVOICE', name: 'E-invoice', sortOrder: 7 },
     { id: 'svc-book', code: 'BOOKKEEPING', name: 'Bookkeeping', sortOrder: 8 },
-    { id: 'svc-other', code: 'OTHER', name: 'Other', sortOrder: 9 },
+    { id: 'svc-mca', code: 'MCA_FILING', name: 'MCA Filing', sortOrder: 9 },
+    { id: 'svc-other', code: 'OTHER', name: 'Other', sortOrder: 10 },
   ]
   for (const s of SERVICES) {
     await prisma.service.upsert({
