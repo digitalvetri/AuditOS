@@ -198,6 +198,26 @@ async function main() {
     check('Time survives the round trip: 25 minutes',
       (await TaskService.get(manager, 'organisation', t6.id)).task.actual_minutes, 25)
 
+    // ══ Break kind — personal time, labelled apart from pause ═════════
+    console.log('\nBreak button — same minutes math, labelled kind=break')
+    const tBreak = await newTask(manager, employeeId, 'Lunch break')
+    await startTask(tBreak.id, employeeActor, at('13:00'))
+    await pauseTask(tBreak.id, employeeActor, at('13:45'), 'break')
+    const afterBreak = await TaskService.get(manager, 'organisation', tBreak.id)
+    check('Break transitions the task to paused', afterBreak.task.status, 'paused')
+    check('Break banks the 45 minutes of actual work', afterBreak.task.actual_minutes, 45)
+    const breakSession = afterBreak.sessions.find((s) => s.closed_by === 'break')
+    check('The closed session is labelled as a break', Boolean(breakSession), true)
+    const breakEvent = afterBreak.timeline.find((e) => e.action === 'task_paused')
+    check('Timeline records the pause event', Boolean(breakEvent), true)
+    check('The audit meta carries kind=break',
+      (breakEvent?.meta as { kind?: string } | null | undefined)?.kind, 'break')
+    await resumeTask(tBreak.id, employeeActor, at('14:30'))
+    await completeTask(tBreak.id, employeeActor, null, at('15:00'))
+    const doneBreak = (await TaskService.get(manager, 'organisation', tBreak.id)).task
+    check('Break time stays in the pause minutes, not the work', doneBreak.actual_minutes, 75)
+    check('Break interval of 45 min shows as pause', doneBreak.pause_minutes, 45)
+
     // ══ Permissions ═══════════════════════════════════════════════════
     console.log('\nPermissions and scoping')
     const otherEmployee = await prisma.employee.findFirst({

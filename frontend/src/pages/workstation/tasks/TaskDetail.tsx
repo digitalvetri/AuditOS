@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Play, Pause, CheckCircle2, Ban, RotateCcw, UserCog } from 'lucide-react';
+import { ArrowLeft, Play, Pause, Coffee, CheckCircle2, Ban, RotateCcw, UserCog } from 'lucide-react';
 import { Card, Detail, Modal, Field, inputClass, QueryState } from '@/modules/workstation/components';
 import { tasksApi, formatMinutes, formatWorked, type TaskDetail as TaskDetailData } from '@/modules/workstation/tasks/api';
 import { Priority, TaskStatusPill, LiveTimer, Variance } from '@/modules/workstation/tasks/ui';
@@ -42,7 +42,7 @@ export function TaskDetailPage() {
   };
 
   const act = useMutation({
-    mutationFn: async (input: { action: 'start' | 'pause' | 'resume' | 'complete' | 'cancel' | 'reopen'; reason?: string }) => {
+    mutationFn: async (input: { action: 'start' | 'pause' | 'break' | 'resume' | 'complete' | 'cancel' | 'reopen'; reason?: string }) => {
       if (input.action === 'cancel') return tasksApi.cancel(taskId, input.reason);
       if (input.action === 'reopen') return tasksApi.reopen(taskId, input.reason);
       if (input.action === 'complete') return tasksApi.complete(taskId, input.reason);
@@ -87,7 +87,13 @@ export function TaskDetailPage() {
                   ) : null}
                   {t.status === 'in_progress' ? (
                     <>
+                      {/* Pause = work blocker (waiting on client, stuck).
+                          Break = personal time (lunch, tea). Both land on
+                          the same `paused` state and the same minutes math;
+                          the server tells the two apart in the session
+                          record so reports can split break from pause. */}
                       <Action label="Pause" icon={<Pause size={14} />} onClick={() => act.mutate({ action: 'pause' })} busy={act.isPending} />
+                      <Action label="Break" icon={<Coffee size={14} />} onClick={() => act.mutate({ action: 'break' })} busy={act.isPending} />
                       <Action primary label="Complete" icon={<CheckCircle2 size={14} />} onClick={() => act.mutate({ action: 'complete' })} busy={act.isPending} />
                     </>
                   ) : null}
@@ -196,7 +202,7 @@ export function TaskDetailPage() {
                             {new Date(e.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
                           </span>
                           <span className="text-13 text-neutral-900 flex-1">
-                            {humanAction(e.action)}
+                            {humanAction(e.action, e.meta)}
                             {e.old_status && e.new_status && e.old_status !== e.new_status ? (
                               <span className="text-neutral-500"> · {e.old_status.replace(/_/g, ' ')} → {e.new_status.replace(/_/g, ' ')}</span>
                             ) : null}
@@ -332,7 +338,7 @@ function sessionSeconds(s: { started_at: string; ended_at: string | null }): num
   return Math.max(0, Math.round((Date.parse(s.ended_at) - Date.parse(s.started_at)) / 1000));
 }
 
-function humanAction(action: string): string {
+function humanAction(action: string, meta?: unknown): string {
   const map: Record<string, string> = {
     task_created: 'Task created',
     task_assigned: 'Assigned',
@@ -345,6 +351,12 @@ function humanAction(action: string): string {
     task_cancelled: 'Cancelled',
     task_reopened: 'Reopened',
   };
+  // A pause written by the Break button carries `kind: 'break'` in its meta —
+  // the timeline reads 'Break' then, so a reader can tell lunch apart from
+  // "waiting on the client" at a glance.
+  if (action === 'task_paused' && meta && typeof meta === 'object' && (meta as { kind?: string }).kind === 'break') {
+    return 'Break';
+  }
   return map[action] ?? action.replace(/_/g, ' ');
 }
 
