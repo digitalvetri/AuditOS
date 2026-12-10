@@ -486,6 +486,106 @@ clientsRouter.patch('/:id', handler(async (req, res) => {
   })
 }))
 
+// POST /api/clients/:id/delete
+//
+// Soft-delete a client. Partner-tier only (`workstation.client.delete`,
+// granted to Admin and Managing Director; see rbac/modules.ts PARTNER_CODES).
+// Refused if the client has any live work hanging off them — the intended
+// use is a duplicate created by mistake or an abandoned draft; a real
+// client with history is marked `inactive` instead, which is a separate
+// PATCH /:id with status=inactive and keeps every past record visible.
+//
+// A reason is required and written to the activity feed and the audit log,
+// because deletion is irreversible from the UI (the row stays in the
+// database with `deletedAt` set, but it disappears from every list).
+//
+// POST, not DELETE, because the browser's fetch-wrapped DELETE carries no
+// body; following the same shape as /api/invoices/:id/cancel keeps every
+// correction verb symmetrical at the API level.
+clientsRouter.post('/:id/delete', handler(async (req, res) => {
+  const session = requireSession(req)
+  const scope = requireWorkstation(session, 'workstation.client.delete')
+  await assertCanSeeClient(session, scope, req.params.id)
+  const b = body(req)
+
+  const before = await prisma.client.findFirst({ where: { id: req.params.id, ...alive } })
+  if (!before) throw ApiError.notFound('Client not found.')
+
+  const reason = typeof b.reason === 'string' ? b.reason.trim() : ''
+  if (!reason) {
+    throw ApiError.badRequest(
+      'Give a reason for the deletion — it is recorded on the activity feed and the audit log.',
+      { reason: 'Required.' },
+    )
+  }
+
+  // Any related artefact at all blocks deletion — deletion is only for the
+  // "nothing was ever done with this client" case (a duplicate from data
+  // entry, an abandoned draft, a test row). Even cancelled invoices and
+  // completed services stay as history and block, because a soft-deleted
+  // client would orphan them. Admin keeps a live client with history by
+  // marking them Inactive instead.
+  const [
+    invoices, services, quotations, engagements, incCases, pfrCases,
+    gstProfile, tdsProfile, documents, followups, shareLinks, children,
+  ] = await Promise.all([
+    prisma.invoice.count({ where: { clientId: before.id, ...alive } }),
+    prisma.clientService.count({ where: { clientId: before.id, ...alive } }),
+    prisma.quotation.count({ where: { clientId: before.id, ...alive } }),
+    prisma.engagementLetter.count({ where: { clientId: before.id, ...alive } }),
+    prisma.incorporationCase.count({ where: { clientId: before.id, ...alive } }),
+    prisma.partnershipCase.count({ where: { clientId: before.id, ...alive } }),
+    prisma.gstProfile.count({ where: { clientId: before.id, ...alive } }),
+    prisma.tdsProfile.count({ where: { clientId: before.id, ...alive } }),
+    prisma.clientDocument.count({ where: { clientId: before.id, ...alive } }),
+    prisma.followUp.count({ where: { clientId: before.id, ...alive } }),
+    // A revoked share link is a dead record; a live one (never revoked)
+    // would silently stop resolving on delete — that's the one to block.
+    prisma.clientDocumentShareLink.count({ where: { clientId: before.id, revokedAt: null } }),
+    before.isOrganization
+      ? prisma.client.count({ where: { parentClientId: before.id, ...alive } })
+      : Promise.resolve(0),
+  ])
+  const blockers = [
+    invoices ? `${invoices} invoice${invoices === 1 ? '' : 's'}` : '',
+    services ? `${services} service${services === 1 ? '' : 's'}` : '',
+    quotations ? `${quotations} quotation${quotations === 1 ? '' : 's'}` : '',
+    engagements ? `${engagements} engagement letter${engagements === 1 ? '' : 's'}` : '',
+    incCases ? 'an incorporation case' : '',
+    pfrCases ? 'a partnership registration case' : '',
+    gstProfile ? 'a GST profile' : '',
+    tdsProfile ? 'a TDS profile' : '',
+    documents ? `${documents} document${documents === 1 ? '' : 's'}` : '',
+    followups ? `${followups} follow-up${followups === 1 ? '' : 's'}` : '',
+    shareLinks ? 'a live client-portal link' : '',
+    children ? `${children} client${children === 1 ? '' : 's'} under this organization` : '',
+  ].filter(Boolean)
+  if (blockers.length) {
+    throw ApiError.conflict(
+      'CLIENT_IN_USE',
+      `${before.companyName} can't be deleted — it has ${blockers.join(', ')}. Cancel or close those first, or mark the client inactive instead.`,
+    )
+  }
+
+  await prisma.client.update({
+    where: { id: before.id },
+    data: { deletedAt: new Date(), updatedBy: session.userId },
+  })
+
+  await writeActivity({
+    session, subjectType: 'client', subjectId: before.id, action: 'client.deleted',
+    description: `Client deleted. Reason: ${reason}`,
+    entityType: 'Client', entityId: before.id,
+  })
+  await writeAudit({
+    req, actorUserId: session.userId, action: 'client.deleted',
+    entityType: 'Client', entityId: before.id,
+    before: { client_code: before.clientCode, company_name: before.companyName, status: before.status },
+    after: { deletedAt: new Date().toISOString(), reason },
+  })
+  ok(res, { id: before.id, deleted: true })
+}))
+
 // GET /api/clients/:id/activity
 clientsRouter.get('/:id/activity', handler(async (req, res) => {
   const session = requireSession(req)

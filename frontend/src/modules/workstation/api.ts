@@ -128,6 +128,9 @@ export const workstationApi = {
   updateClient: (id: string, patch: Record<string, unknown>) =>
     api.patch<ClientDetail>(`/api/clients/${id}`, patch),
   clientActivity: (id: string) => api.get<ListResponse<Activity>>(`/api/clients/${id}/activity`),
+  /** Soft-delete a client. Partner-tier only; refused if any live work hangs off them. */
+  deleteClient: (id: string, reason: string) =>
+    api.post<{ id: string; deleted: boolean }>(`/api/clients/${id}/delete`, { reason }),
   // Contacts. The primary contact is the client's own contact details.
   clientContacts: (clientId: string) => api.get<ListResponse<ClientContact>>(`/api/clients/${clientId}/contacts`),
   addClientContact: (clientId: string, input: Record<string, unknown>) =>
