@@ -84,6 +84,8 @@ export type PermissionCode =
   | 'workstation.lead.convert'
   | 'workstation.client.read'
   | 'workstation.client.manage'
+  // Partner-tier: soft-delete a client (refused if any live work on them).
+  | 'workstation.client.delete'
   | 'workstation.service.read'
   | 'workstation.service.manage'
   | 'workstation.followup.read'
@@ -464,6 +466,7 @@ export const MATRIX: Record<RoleCode, Grant[]> = {
     // Partner tier — Admin signs off on book corrections (invoice cancel,
     // refund, firm-level compliance). See backend rbac/modules.ts PARTNER_CODES.
     { permission: 'workstation.invoice.cancel', scope: 'organisation' },
+    { permission: 'workstation.client.delete', scope: 'organisation' },
   ],
   finance_admin: [
     { permission: 'profile.read', scope: 'self' },
@@ -622,6 +625,7 @@ export const MATRIX: Record<RoleCode, Grant[]> = {
     { permission: 'books.accountant', scope: 'organisation' },
     { permission: 'workstation.invoice.credit', scope: 'organisation' },
     { permission: 'workstation.invoice.cancel', scope: 'organisation' },
+    { permission: 'workstation.client.delete', scope: 'organisation' },
     { permission: 'workstation.gst.portal.manage', scope: 'organisation' },
     { permission: 'workstation.tds.portal.manage', scope: 'organisation' },
     { permission: 'workstation.registration.portal.manage', scope: 'organisation' },
