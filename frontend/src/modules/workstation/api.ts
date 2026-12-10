@@ -296,6 +296,13 @@ export const workstationApi = {
   clientEway: (clientId: string) => api.get<EwayResponse>(`/api/clients/${clientId}/eway`),
   generateEway: (clientId: string, input: Record<string, unknown>) =>
     api.post<EwayBillResponse>(`/api/clients/${clientId}/eway/generate`, input),
+  /** Firm-wide register — every client the caller may see, newest first. */
+  listEwayBills: (f: { client_id?: string; status?: string; limit?: number } = {}) =>
+    api.get<{
+      items: (EwayBillResponse & { client_name: string | null; client_code: string | null })[];
+      count: number;
+      connection: { status: string; is_simulated: boolean; notice: string };
+    }>(`/api/eway-bills${qs({ ...f })}`),
 };
 
 type EwayBillResponse = EwayResponse['items'][number];
