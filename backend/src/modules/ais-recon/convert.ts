@@ -248,12 +248,14 @@ export async function buildExcel(blocks: CategoryBlock[], taxpayer: ConvertResul
   wb.created = new Date()
 
   const summary = wb.addWorksheet('Summary', { properties: { tabColor: { argb: 'FF6941D9' } } })
+  // Positional rows: keyless columns + object-keyed addRow leaves the row
+  // empty under ExcelJS, so every row goes in as an array.
   summary.columns = [{ header: 'Field', width: 22 }, { header: 'Value', width: 48 }]
-  summary.addRow({ Field: 'PAN', Value: taxpayer.pan ?? '' })
-  summary.addRow({ Field: 'Taxpayer', Value: taxpayer.name ?? '' })
-  summary.addRow({ Field: 'Assessment year', Value: taxpayer.assessmentYear ?? '' })
-  summary.addRow({ Field: 'Generated at (UTC)', Value: new Date().toISOString() })
-  summary.addRow({})
+  summary.addRow(['PAN', taxpayer.pan ?? ''])
+  summary.addRow(['Taxpayer', taxpayer.name ?? ''])
+  summary.addRow(['Assessment year', taxpayer.assessmentYear ?? ''])
+  summary.addRow(['Generated at (UTC)', new Date().toISOString()])
+  summary.addRow([])
 
   const perSheet: { key: string; sheet: string; rows: number }[] = []
   for (const block of blocks) {
@@ -279,9 +281,9 @@ export async function buildExcel(blocks: CategoryBlock[], taxpayer: ConvertResul
 
   // The Summary sheet lists what we actually filled, in order.
   if (perSheet.length) {
-    summary.addRow({ Field: 'Sections found', Value: perSheet.map((s) => `${s.sheet} (${s.rows})`).join(' · ') })
+    summary.addRow(['Sections found', perSheet.map((s) => `${s.sheet} (${s.rows})`).join(' · ')])
   } else {
-    summary.addRow({ Field: 'Sections found', Value: 'none — this PDF did not match any known AIS section header.' })
+    summary.addRow(['Sections found', 'none — this PDF did not match any known AIS section header.'])
   }
   summary.getRow(1).font = { bold: true }
 
