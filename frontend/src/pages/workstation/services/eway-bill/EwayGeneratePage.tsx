@@ -12,7 +12,7 @@ import {
   fieldErrors, inputClass,
 } from '@/modules/workstation/components';
 import { ListHeader } from '@/modules/workstation/listUi';
-import { fmtDate, inrAmount } from '@/lib/format';
+import { fmtDate, inr } from '@/lib/format';
 import type { Client, ListResponse } from '@/modules/workstation/types';
 
 /**
@@ -146,7 +146,7 @@ export function EwayGeneratePage() {
                         <div>{e.to_party_name ?? '—'}</div>
                         {e.to_gstin ? <div className="text-11 text-neutral-500 tabular-nums">{e.to_gstin}</div> : null}
                       </td>
-                      <td className="px-3 py-2.5 text-right tabular-nums text-neutral-900">₹ {inrAmount(e.value_paise)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-neutral-900">{inr(e.value_paise)}</td>
                       <td className="px-3 py-2.5"><Status value={e.status} /></td>
                       <td className="px-3 py-2.5 text-neutral-500">{fmtDate(e.generated_at)}</td>
                     </tr>
