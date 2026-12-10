@@ -52,6 +52,10 @@ const PARTNER_CODES: string[] = [
   // is a book-correcting action — partner tier, not Senior Associate.
   'workstation.invoice.cancel',
   'workstation.invoice.refund',
+  // Deleting a client is the same shape of correction: a Senior Associate
+  // marks a client inactive; a partner deletes one. Refused by the server
+  // if any live work hangs off them.
+  'workstation.client.delete',
   'workstation.compliance.firm',
   'tools.audit_automation.bookkeeping.year.close',
 ]

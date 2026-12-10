@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { GovernmentPortalsCard } from '@/modules/portalAutofill/GovernmentPortals';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Copy, Mail, Phone, Pin, PinOff, Plus, User } from 'lucide-react';
+import { Copy, Mail, Phone, Pin, PinOff, Plus, Trash2, User } from 'lucide-react';
 import { EntityHeader, HeaderTag, MetaItem, PageTabs, headerBtn, headerBtnPrimary, type HeaderStat } from '@/components/EntityHeader';
 import { Avatar } from '@/components/viz';
 import { usePinnedClients } from '@/modules/workstation/pins';
@@ -252,6 +252,12 @@ function ClientHeader({ client }: { client: ClientDetail }) {
   const role = session?.role.code;
   const toast = useToast();
   const { isPinned, toggle } = usePinnedClients();
+  // Partner-tier Delete is gated by `workstation.client.delete` and
+  // additionally refused server-side if any live work hangs off the client
+  // (open invoices, open services, cases, GST, documents). Senior Associates
+  // and below mark the client inactive instead.
+  const canDelete = can(role, 'workstation.client.delete', 'organisation');
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const seesBilling = can(role, 'payment_summary.read', 'organisation');
   const seesGst = can(role, 'workstation.gst.read', 'self');
   const money = useQuery({ queryKey: ['payment-summary'], queryFn: () => paymentSummaryApi.summary(), enabled: seesBilling });
@@ -285,6 +291,7 @@ function ClientHeader({ client }: { client: ClientDetail }) {
   });
 
   return (
+    <>
     <EntityHeader
       name={client.company_name}
       square
@@ -323,12 +330,66 @@ function ClientHeader({ client }: { client: ClientDetail }) {
         <button type="button" onClick={() => toggle({ id: client.id, name: client.company_name })} className={headerBtn} aria-pressed={pinned}>
           {pinned ? <PinOff size={14} /> : <Pin size={14} />}{pinned ? 'Unpin' : 'Pin'}
         </button>
+        {canDelete ? (
+          <button type="button" onClick={() => setDeleteOpen(true)} className={headerBtn}
+            title="Delete this client (Admin / Managing Director only, refused if any live work is on them)">
+            <Trash2 size={14} />Delete
+          </button>
+        ) : null}
         {can(role, 'workstation.invoice.manage', 'self') ? (
           <Link to={`/workstation/invoices/new?client_id=${client.id}`} className={headerBtnPrimary}><Plus size={14} />New invoice</Link>
         ) : null}
       </>}
       stats={stats}
     />
+    {canDelete ? <DeleteClientModal client={client} open={deleteOpen} onClose={() => setDeleteOpen(false)} /> : null}
+    </>
+  );
+}
+
+/**
+ * The Delete-client confirmation. A reason is required (and stored on the
+ * activity row + audit log), because a soft-delete disappears the client
+ * from every list immediately and nobody can see who did what afterwards
+ * without the written why. The server does the real guard — this modal is
+ * just the capture surface.
+ */
+function DeleteClientModal({ client, open, onClose }: { client: ClientDetail; open: boolean; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const del = useMutation({
+    mutationFn: () => workstationApi.deleteClient(client.id, reason.trim()),
+    onSuccess: async () => {
+      toast.push('success', `${client.company_name} deleted.`);
+      await qc.invalidateQueries({ queryKey: ['workstation'] });
+      await qc.invalidateQueries({ queryKey: ['sidebar', 'client-count'] });
+      onClose();
+      navigate('/workstation/clients');
+    },
+  });
+  return (
+    <Modal
+      open={open} title={`Delete ${client.company_name}?`} onClose={() => { if (!del.isPending) { setReason(''); onClose(); } }}
+      footer={<>
+        <Button onClick={() => { setReason(''); onClose(); }} disabled={del.isPending}>Keep the client</Button>
+        <Button variant="danger" disabled={del.isPending || !reason.trim()} onClick={() => del.mutate()}>
+          {del.isPending ? 'Deleting…' : 'Delete client'}
+        </Button>
+      </>}
+    >
+      <p className="text-13 mb-3 text-neutral-700">
+        This removes <strong>{client.company_name}</strong> ({client.client_id}) from every list. Only works
+        on a client that has never had any work done on them — any invoice, quotation, engagement letter,
+        service, case, GST / TDS profile, document, follow-up or live portal link refuses the delete.
+        A real client with history is marked <em>Inactive</em> instead, which keeps every past record.
+      </p>
+      <Field label="Reason" hint="Recorded on the activity feed and the audit log." error={fieldErrors(del.error).reason}>
+        <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. duplicate entry of CLI-xxxx" autoFocus />
+      </Field>
+      {del.error ? <p className="text-13 text-red mt-2">{(del.error as Error).message}</p> : null}
+    </Modal>
   );
 }
 

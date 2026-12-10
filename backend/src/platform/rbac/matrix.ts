@@ -40,6 +40,12 @@ export type PermissionCode =
   | 'workstation.lead.convert'
   | 'workstation.client.read'
   | 'workstation.client.manage'
+  // Delete a client (soft delete, preserves history). Partner-tier only —
+  // same reasoning as invoice.cancel (see modules.ts PARTNER_CODES). An
+  // Admin signs off on removing a client; a Senior Associate marks them
+  // inactive instead. Refused by the server if the client has any live
+  // work (open invoices, services, cases, audits, share-links).
+  | 'workstation.client.delete'
   | 'workstation.service.read'
   | 'workstation.service.manage'
   | 'workstation.followup.read'
@@ -423,6 +429,7 @@ export const MATRIX: Record<RoleCode, Grant[]> = {
     // Partner tier — Admin signs off on book corrections (invoice cancel /
     // refund, firm-level compliance). See modules.ts PARTNER_CODES.
     { permission: 'workstation.invoice.cancel', scope: 'organisation' },
+    { permission: 'workstation.client.delete', scope: 'organisation' },
   ],
   finance_admin: [
     { permission: 'profile.read', scope: 'self' },
@@ -588,6 +595,7 @@ export const MATRIX: Record<RoleCode, Grant[]> = {
     { permission: 'workstation.invoice.credit', scope: 'organisation' },
     { permission: 'workstation.invoice.cancel', scope: 'organisation' },
     { permission: 'workstation.invoice.refund', scope: 'organisation' },
+    { permission: 'workstation.client.delete', scope: 'organisation' },
     { permission: 'workstation.compliance.firm', scope: 'organisation' },
     { permission: 'workstation.gst.portal.manage', scope: 'organisation' },
     { permission: 'workstation.tds.portal.manage', scope: 'organisation' },
@@ -675,6 +683,7 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   'workstation.lead.convert': 'Convert a won lead into a client (at organisation scope: anyone’s lead, and reassign it)',
   'workstation.client.read': 'View clients',
   'workstation.client.manage': 'Create and edit clients',
+  'workstation.client.delete': 'Delete a client (partner-tier correction; refused if any live work hangs off them)',
   'workstation.service.read': 'View client services',
   'workstation.service.manage': 'Assign and progress client services',
   'workstation.followup.read': 'View follow-ups',

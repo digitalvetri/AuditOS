@@ -66,9 +66,11 @@ describe('Role-tier defaults', () => {
       'tools.audit_automation.bookkeeping.year.manage',
     ]))
     expect(APPROVALS).not.toContain('workstation.invoice.cancel')
+    expect(APPROVALS).not.toContain('workstation.client.delete')
     expect(PARTNER.sort()).toEqual([
       'tools.audit_automation.bookkeeping.year.close', 'workstation.audit.sign',
-      'workstation.compliance.firm', 'workstation.invoice.cancel', 'workstation.invoice.refund',
+      'workstation.client.delete', 'workstation.compliance.firm',
+      'workstation.invoice.cancel', 'workstation.invoice.refund',
     ])
     expect(moduleCodes('workstation')).not.toContain('workstation.audit.sign')
     expect(moduleCodes('tools')).not.toContain('tools.audit_automation.bookkeeping.year.close')
