@@ -82,6 +82,7 @@ import { noticesRegisterRouter } from './modules/notices-register/routes.js'
 import { dscRouter } from './modules/dsc/routes.js'
 import { tdsReconRouter } from './modules/tds-recon/routes.js'
 import { aisReconRouter } from './modules/ais-recon/routes.js'
+import { ewayBillsRouter } from './modules/workstation/eway-bills.routes.js'
 // GST departmental notices (DRC-07 / DRC-01 / ASMT-10 / GSTR-3A) — upload the
 // scanned notice, OCR + Groq extract the facts, practitioner enters grounds,
 // Groq drafts the reply letter. Needs GROQ_API_KEY in the environment, OR the
@@ -375,6 +376,7 @@ export function createApp() {
   app.use('/api/dsc', dscRouter)
   app.use('/api/tds-recon', tdsReconRouter)
   app.use('/api/ais-recon', aisReconRouter)
+  app.use('/api/eway-bills', ewayBillsRouter)
   // GST notices — upload + LLM-drafted reply. The /:clientId/notices list hangs
   // off the clients router so it reaches the same scope guards as other
   // client-scoped resources (einvoice, folders).

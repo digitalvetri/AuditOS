@@ -83,6 +83,7 @@ const BookkeepingImportPage = lazy(() => import('@/pages/workstation/services/bo
 const BookkeepingClientDashboardPage = lazy(() => import('@/pages/workstation/services/bookkeeping/BookkeepingClientDashboard').then((m) => ({ default: m.BookkeepingClientDashboardPage })));
 const TallyExportPage = lazy(() => import('@/pages/workstation/services/tally-export/TallyExportPage').then((m) => ({ default: m.TallyExportPage })));
 const GstFilingPage = lazy(() => import('@/pages/workstation/services/gst-filing/GstFilingPage').then((m) => ({ default: m.GstFilingPage })));
+const EwayGeneratePage = lazy(() => import('@/pages/workstation/services/eway-bill/EwayGeneratePage').then((m) => ({ default: m.EwayGeneratePage })));
 const BookkeepingGst = lazy(() => import('@/pages/workstation/services/bookkeeping/BookkeepingGst').then((m) => ({ default: m.BookkeepingGst })));
 const BookkeepingTrade = lazy(() => import('@/pages/workstation/services/bookkeeping/BookkeepingTrade').then((m) => ({ default: m.BookkeepingTrade })));
 const BookkeepingPayroll = lazy(() => import('@/pages/workstation/services/bookkeeping/BookkeepingPayroll').then((m) => ({ default: m.BookkeepingPayroll })));
@@ -344,7 +345,7 @@ export default function App() {
                   Registration → E-Invoice / E-Way Bill live under
                   workstation/services/registration/… and are unaffected. */}
               <Route path="workstation/services/e-invoice" element={<ComingSoonPage title="E-Invoice" body="Generating IRNs and e-invoices from here is coming soon." />} />
-              <Route path="workstation/services/e-way-bill" element={<ComingSoonPage title="E-Way Bill" body="Generating e-way bills from here is coming soon." />} />
+              <Route path="workstation/services/e-way-bill" element={<EwayGeneratePage />} />
               {/* Service categories (TDS) — nav structure only for now, so
                   every remaining slug resolves to the same Services page. */}
               {/* Registration category — declared BEFORE the :category
