@@ -269,6 +269,16 @@ function Body({ inv }: { inv: Invoice }) {
               {mayRefund && inv.refund_due_paise > 0 ? (
                 <Button variant="primary" onClick={() => setRefundOpen(true)}>Record refund</Button>
               ) : null}
+              {/* Cancel surfaces as its own button for the roles that hold the
+                  permission (Admin and Managing Director) — a duplicate
+                  invoice is caught often enough that making the cancel path
+                  one click away, not two, is worth the toolbar slot. The
+                  item stays in the Actions menu too for consistency. */}
+              {mayCancel && inv.stored_status !== 'cancelled' && inv.stored_status !== 'paid' ? (
+                <Button variant="danger" onClick={() => setCancelOpen(true)}>
+                  <Ban size={14} className="mr-1.5" />Cancel invoice
+                </Button>
+              ) : null}
               <InvoiceActionsMenu
                 inv={inv} mayWrite={mayWrite} pdfBusy={pdf.isPending}
                 onDownload={() => pdf.mutate()} onWhatsApp={() => setWhatsapping(true)} onEmail={() => setEmailing(true)}
