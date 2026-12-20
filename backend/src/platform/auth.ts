@@ -6,7 +6,7 @@ import { ApiError } from '../lib/http.js'
 import { prisma } from '../lib/prisma.js'
 import type { PermissionCode, RoleCode, Scope } from './rbac/matrix.js'
 import { scopeSatisfies } from './rbac/matrix.js'
-import { cleanExtraPages, cleanHiddenPages, hiddenPageForPath, loginGrants } from './pages.js'
+import { hiddenPageForPath, loginGrants, loginPageAccess } from './pages.js'
 
 /**
  * AUTHENTICATION — step 1 of the shared pipeline:
@@ -186,6 +186,7 @@ export async function loadSession(userId: string, tokenVersion?: number): Promis
     include: {
       role: { include: { permissions: { include: { permission: true } } } },
       employee: true,
+      accessTemplate: true,
     },
   })
   if (!user) return null
@@ -195,7 +196,12 @@ export async function loadSession(userId: string, tokenVersion?: number): Promis
   // A deactivated employee cannot act even if a cookie survives.
   if (user.employee && (user.employee.deletedAt || user.employee.status === 'inactive')) return null
 
-  const hiddenPages = cleanHiddenPages(user.hiddenPages)
+  // The role's switched-off pages, less any switched back on for this login,
+  // plus this login's own.
+  const { hidden: hiddenPages, extra: extraPages } = loginPageAccess({
+    roleCode: user.role.code, roleHidden: user.role.hiddenPages, template: user.accessTemplate,
+    userHidden: user.hiddenPages, userExtra: user.extraPages,
+  })
   return {
     userId: user.id,
     email: user.email,
@@ -207,7 +213,7 @@ export async function loadSession(userId: string, tokenVersion?: number): Promis
     grants: loginGrants(user.role.code, user.role.permissions.map((rp) => ({
       permission: rp.permission.code,
       scope: rp.scope as Scope,
-    })), hiddenPages, cleanExtraPages(user.extraPages, hiddenPages)),
+    })), hiddenPages, extraPages),
     employeeId: user.employeeId,
     departmentId: user.employee?.departmentId ?? null,
     employeeFullName: user.employee?.fullName ?? null,

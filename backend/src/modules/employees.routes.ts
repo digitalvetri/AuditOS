@@ -13,7 +13,8 @@ import { writeAudit } from '../platform/audit.js'
 import { notifyPermissionHolders } from '../platform/notify.js'
 import { articleshipForms, recomputeArticleship } from './articleship/service.js'
 import { VISIBLE_ROLE_CODES } from '../platform/rbac/modules.js'
-import { cleanExtraPages, cleanHiddenPages, GRANTABLE_PAGE_KEYS, PAGE_KEYS } from '../platform/pages.js'
+import { cleanExtraPages, cleanHiddenPages, cleanRoleHiddenPages, GRANTABLE_PAGE_KEYS, PAGE_KEYS } from '../platform/pages.js'
+import { ASSIGNABLE_TEMPLATE_ROLES, templateToApi } from '../platform/accessTemplates.js'
 import type { RoleCode } from '../platform/rbac/matrix.js'
 import {
   articledTrainingToApi, employeeDeptProjection, employeeFinanceProjection,
@@ -209,6 +210,8 @@ employeesRouter.post('/', handler(async (req, res) => {
     role_code: z.string().optional(),
     // Set by the admin, or generated when left blank.
     password: z.string().min(8, 'Password must be at least 8 characters.').max(128).optional(),
+    // Intern logins: the access template (page set) to start from.
+    access_template_id: z.string().nullable().optional(),
   }).safeParse(req.body ?? {})
   if (!body.success) {
     const fields = body.error.flatten().fieldErrors
@@ -226,6 +229,7 @@ employeesRouter.post('/', handler(async (req, res) => {
   const role = await assignableRole(b.role_code)
   // A Senior Associate may only hand out roles below their own.
   assertCanAssignRole(session, role.code)
+  const accessTemplateId = b.access_template_id ? (await templateForRole(b.access_template_id, role.code)).id : null
   if (await prisma.user.findUnique({ where: { email } })) {
     throw ApiError.conflict('email_taken', 'A login with this email already exists.')
   }
@@ -270,7 +274,7 @@ employeesRouter.post('/', handler(async (req, res) => {
         organisationId: org.id, email, passwordHash: await hashPasswordAsync(password),
         // Admin-issued, so temporary: they choose their own at first sign-in.
         mustChangePassword: true,
-        roleId: role.id, employeeId: row.id, createdBy: session.userId, updatedBy: session.userId,
+        roleId: role.id, employeeId: row.id, accessTemplateId, createdBy: session.userId, updatedBy: session.userId,
       },
     })
     return { row, login }
@@ -282,7 +286,7 @@ employeesRouter.post('/', handler(async (req, res) => {
   // The password itself is never audited or stored in plain text.
   await writeAudit({
     actorUserId: session.userId, action: 'user.created', entityType: 'User', entityId: login.id,
-    after: { email, role: role.code, employee_id: row.id }, req,
+    after: { email, role: role.code, employee_id: row.id, access_template_id: accessTemplateId }, req,
   })
   // Returned once so the admin can hand it over; it can't be fetched again.
   ok(res, {
@@ -416,6 +420,15 @@ employeesRouter.get('/:id', handler(async (req, res) => {
   })
 }))
 
+/** An access template that exists and is for this role, or a 400. */
+async function templateForRole(id: string, roleCode: string) {
+  const t = await prisma.accessTemplate.findUnique({ where: { id } })
+  if (!t || t.roleCode !== roleCode) {
+    throw ApiError.badRequest('Pick an access template for this role.', { access_template_id: ['Pick an access template for this role.'] })
+  }
+  return t
+}
+
 // PUT /api/employees/:id/role  { role_id }
 // Moves the employee's login to another role (Super Admin … Intern). Settings
 // managers only; nobody changes their own role, so a click can't lock them out.
@@ -441,7 +454,11 @@ employeesRouter.put('/:id/role', handler(async (req, res) => {
   }
   assertCanAssignRole(session, role.code)
 
-  await prisma.user.update({ where: { id: login.id }, data: { roleId: role.id, updatedBy: session.userId } })
+  // A template is for one role: moving to another role leaves it.
+  await prisma.user.update({
+    where: { id: login.id },
+    data: { roleId: role.id, ...(role.id !== login.roleId ? { accessTemplateId: null } : {}), updatedBy: session.userId },
+  })
   await writeAudit({
     actorUserId: session.userId, action: 'user.role_changed', entityType: 'User', entityId: login.id,
     before: { role: login.role.code }, after: { role: role.code }, req,
@@ -457,7 +474,7 @@ async function pageAccessTarget(req: Request) {
   if (!can(session, 'settings.manage', 'organisation')) throw ApiError.forbidden()
   const login = await prisma.user.findFirst({
     where: { employeeId: req.params.id, deletedAt: null },
-    include: { role: { include: { permissions: { include: { permission: true } } } } },
+    include: { role: { include: { permissions: { include: { permission: true } } } }, accessTemplate: true },
   })
   if (!login) throw ApiError.unprocessable('no_login', 'This employee has no login account.')
   // Only logins the caller outranks (never the Super Admin's, for an Admin).
@@ -465,12 +482,24 @@ async function pageAccessTarget(req: Request) {
   return { session, login }
 }
 
-function pageAccessToApi(login: Awaited<ReturnType<typeof pageAccessTarget>>['login']) {
+async function pageAccessToApi(login: Awaited<ReturnType<typeof pageAccessTarget>>['login']) {
+  const onTemplate = login.accessTemplate && login.accessTemplate.roleCode === login.role.code ? login.accessTemplate : null
+  const templates = ASSIGNABLE_TEMPLATE_ROLES.includes(login.role.code)
+    ? await prisma.accessTemplate.findMany({ where: { roleCode: login.role.code }, orderBy: { name: 'asc' } })
+    : []
   return {
+    // The page set this login starts from instead of its role's, if any,
+    // and the ones it could be moved to.
+    access_template: onTemplate ? templateToApi(onTemplate) : null,
+    templates: templates.map(templateToApi),
     role: { id: login.role.id, code: login.role.code, name: login.role.name },
     role_grants: login.role.permissions
       .filter((rp) => !rp.permission.deletedAt)
       .map((rp) => ({ permission: rp.permission.code, scope: rp.scope })),
+    // Pages the role switches off for everyone holding it (Settings → Roles &
+    // permissions → Selected): not "given by the role" here, so ticking one
+    // switches it back on for this person (extra_pages).
+    role_hidden_pages: cleanRoleHiddenPages(login.role.hiddenPages),
     hidden_pages: cleanHiddenPages(login.hiddenPages),
     extra_pages: cleanExtraPages(login.extraPages, cleanHiddenPages(login.hiddenPages)),
     // Pages that can be switched on beyond the role (never Settings).
@@ -480,7 +509,7 @@ function pageAccessToApi(login: Awaited<ReturnType<typeof pageAccessTarget>>['lo
 
 employeesRouter.get('/:id/page-access', handler(async (req, res) => {
   const { login } = await pageAccessTarget(req)
-  ok(res, pageAccessToApi(login))
+  ok(res, await pageAccessToApi(login))
 }))
 
 employeesRouter.put('/:id/page-access', handler(async (req, res) => {
@@ -488,6 +517,8 @@ employeesRouter.put('/:id/page-access', handler(async (req, res) => {
   const body = z.object({
     hidden_pages: z.array(z.string()).max(200),
     extra_pages: z.array(z.string()).max(200).optional(),
+    // Omitted keeps the current template; null returns to the role's pages.
+    access_template_id: z.string().nullable().optional(),
   }).safeParse(req.body ?? {})
   if (!body.success) throw ApiError.badRequest('hidden_pages and extra_pages must be lists of page keys.')
   const asked = [...body.data.hidden_pages, ...(body.data.extra_pages ?? [])]
@@ -500,19 +531,25 @@ employeesRouter.put('/:id/page-access', handler(async (req, res) => {
   if (login.id === session.userId) {
     throw ApiError.conflict('self_page_access', 'You cannot change your own page access.')
   }
-  const before = { hidden_pages: cleanHiddenPages(login.hiddenPages), extra_pages: cleanExtraPages(login.extraPages) }
+  const accessTemplateId = body.data.access_template_id === undefined
+    ? login.accessTemplateId
+    : body.data.access_template_id === null ? null : (await templateForRole(body.data.access_template_id, login.role.code)).id
+  const before = {
+    hidden_pages: cleanHiddenPages(login.hiddenPages), extra_pages: cleanExtraPages(login.extraPages),
+    access_template_id: login.accessTemplateId,
+  }
   const hidden = cleanHiddenPages(body.data.hidden_pages)
   // Omitted extra_pages keeps what is there (older callers send hidden only).
   const extra = cleanExtraPages(body.data.extra_pages ?? login.extraPages, hidden)
   const updated = await prisma.user.update({
-    where: { id: login.id }, data: { hiddenPages: hidden, extraPages: extra, updatedBy: session.userId },
-    include: { role: { include: { permissions: { include: { permission: true } } } } },
+    where: { id: login.id }, data: { hiddenPages: hidden, extraPages: extra, accessTemplateId, updatedBy: session.userId },
+    include: { role: { include: { permissions: { include: { permission: true } } } }, accessTemplate: true },
   })
   await writeAudit({
     actorUserId: session.userId, action: 'user.page_access_changed', entityType: 'User', entityId: login.id,
-    before, after: { hidden_pages: hidden, extra_pages: extra }, req,
+    before, after: { hidden_pages: hidden, extra_pages: extra, access_template_id: accessTemplateId }, req,
   })
-  ok(res, pageAccessToApi(updated))
+  ok(res, await pageAccessToApi(updated))
 }))
 
 // PATCH /api/employees/:id

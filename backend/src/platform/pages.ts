@@ -23,7 +23,7 @@
  * and Settings (which manages roles and logins) cannot be added at all.
  */
 import { ALL_PERMISSION_CODES, type RoleCode, type Scope } from './rbac/matrix.js'
-import { moduleOf, scopeFor } from './rbac/modules.js'
+import { moduleOf, scopeFor, type ModuleCode } from './rbac/modules.js'
 
 export type BlockKey = 'lead_client' | 'office_files' | 'official_docs' | 'workstation' | 'hr_admin' | 'tools'
 
@@ -141,11 +141,70 @@ export function cleanExtraPages(keys: readonly string[] | null | undefined, hidd
   return GRANTABLE_PAGE_KEYS.filter((k) => set.has(k) && !hidden.includes(k))
 }
 
-/** Take the families of switched-off pages out of a list of grants. */
+/**
+ * The role module (Settings → Roles & permissions row) a page belongs to:
+ * the module of the codes it owns or grants, ignoring the shared
+ * workstation.access gate.
+ */
+export function pageModule(key: string): ModuleCode | null {
+  const page = BY_KEY.get(key)
+  if (!page) return null
+  const entries = [...(page.perms ?? []), ...(page.grant ?? [])]
+  const code = ALL_PERMISSION_CODES.find((c) => c !== 'workstation.access' && entries.some((e) => matchesPerm(c, e)))
+    ?? (entries.includes('workstation.access') ? 'workstation.access' : undefined)
+  return code ? moduleOf(code) : null
+}
+
+/**
+ * Pages a role can switch off for everyone holding it ("Selected" on the
+ * Roles screen). Never Settings: it carries settings.manage, and switching it
+ * off role-wide could lock every Admin out.
+ */
+export const ROLE_SWITCHABLE_PAGE_KEYS: string[] = PAGE_KEYS.filter((k) => k !== 'settings' && pageModule(k) !== null)
+
+/** Known role-switchable keys, once each, in catalogue order. */
+export function cleanRoleHiddenPages(keys: readonly string[] | null | undefined): string[] {
+  const set = new Set(keys ?? [])
+  return ROLE_SWITCHABLE_PAGE_KEYS.filter((k) => set.has(k))
+}
+
+/**
+ * What one login can open, as page switches:
+ *   1. The starting set: its access template's pages (only while the login
+ *      holds the template's role), else its role's (less Role.hiddenPages).
+ *      A template switches off every role-switchable page it does not list,
+ *      and switches on the ones it lists that the role does not give.
+ *   2. This login's own switches on top: extraPages back on, hiddenPages off.
+ */
+export function loginPageAccess(o: {
+  roleCode: string
+  roleHidden: readonly string[] | null | undefined
+  template?: { roleCode: string; pages: readonly string[] } | null
+  userHidden: readonly string[] | null | undefined
+  userExtra: readonly string[] | null | undefined
+}): { hidden: string[]; extra: string[] } {
+  const template = o.template && o.template.roleCode === o.roleCode ? o.template : null
+  const baseHidden = template
+    ? ROLE_SWITCHABLE_PAGE_KEYS.filter((k) => !template.pages.includes(k))
+    : cleanRoleHiddenPages(o.roleHidden)
+  const baseExtra = template ? cleanExtraPages(template.pages) : []
+  const userHidden = cleanHiddenPages(o.userHidden)
+  const userExtra = cleanExtraPages(o.userExtra, userHidden)
+  const hidden = cleanHiddenPages([...baseHidden.filter((k) => !userExtra.includes(k)), ...userHidden])
+  return { hidden, extra: cleanExtraPages([...baseExtra, ...userExtra], hidden) }
+}
+
+/**
+ * Take the families of switched-off pages out of a list of grants, except
+ * codes a page still ON needs: IT returns and the MCA forms are compliance
+ * items, so switching Compliance calendar off must not take
+ * workstation.compliance.read away from them.
+ */
 export function effectiveGrants<G extends { permission: string }>(grants: G[], hidden: readonly string[]): G[] {
   const entries = hidden.flatMap((k) => BY_KEY.get(k)?.perms ?? [])
   if (!entries.length) return grants
-  return grants.filter((g) => !entries.some((e) => matchesPerm(g.permission, e)))
+  const stillNeeded = new Set(PAGE_KEYS.filter((k) => !hidden.includes(k)).flatMap(grantCodes))
+  return grants.filter((g) => stillNeeded.has(g.permission) || !entries.some((e) => matchesPerm(g.permission, e)))
 }
 
 /**

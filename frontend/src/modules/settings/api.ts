@@ -75,13 +75,47 @@ export const settingsApi = {
         `/api/settings/roles/${roleId}/modules/${module}`,
         { access },
       ),
+    /** "Selected": the module's pages switched off for everyone with the role. */
+    setModulePages: (roleId: string, module: ModuleCode, hiddenPages: string[]) =>
+      api.put<{ module: ModuleCode; hidden_pages: string[] }>(
+        `/api/settings/roles/${roleId}/modules/${module}/pages`,
+        { hidden_pages: hiddenPages },
+      ),
   },
 };
 
+export interface AccessTemplate {
+  id: string;
+  role_code: string;
+  name: string;
+  /** Page keys (backend src/platform/pages.ts) a login on it can open. */
+  pages: string[];
+  updated_at: string;
+  login_count?: number;
+}
+
+export interface AccessTemplatesResponse {
+  role: { id: string; code: string; name: string };
+  role_grants: { permission: string; scope: 'self' | 'department' | 'organisation' }[];
+  role_hidden_pages: string[];
+  /** Every page a template can hold (never Settings). */
+  switchable_pages: string[];
+  templates: AccessTemplate[];
+}
+
+export const accessTemplatesApi = {
+  list: (role = 'intern') => api.get<AccessTemplatesResponse>(`/api/settings/access-templates?role=${encodeURIComponent(role)}`),
+  create: (body: { name: string; pages: string[]; role_code?: string }) => api.post<AccessTemplate>('/api/settings/access-templates', body),
+  update: (id: string, body: { name: string; pages: string[] }) => api.put<AccessTemplate>(`/api/settings/access-templates/${id}`, body),
+  remove: (id: string) => api.delete<{ id: string }>(`/api/settings/access-templates/${id}`),
+};
+
 export type ModuleCode = 'hrms' | 'workstation' | 'tools' | 'books' | 'books_edit' | 'approvals' | 'partner' | 'integrations';
-export type ModuleAccess = 'full' | 'none' | 'partial';
+export type ModuleAccess = 'full' | 'none' | 'partial' | 'selected';
 
 export interface RoleModulesResponse {
   modules: { code: ModuleCode; name: string }[];
-  roles: (Role & { modules: Record<ModuleCode, ModuleAccess> })[];
+  roles: (Role & { modules: Record<ModuleCode, ModuleAccess>; hidden_pages: string[] })[];
+  /** Page keys each module's "Selected" lists (platform/pages.ts). */
+  pages: Record<ModuleCode, string[]>;
 }

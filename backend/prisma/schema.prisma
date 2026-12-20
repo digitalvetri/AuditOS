@@ -99,12 +99,16 @@ model Organisation {
 }
 
 model Role {
-  id          String  @id @default(uuid())
+  id          String   @id @default(uuid())
   // md (Super Admin) | hr_admin (Admin) | dept_manager (Senior Associate)
   // | employee (Associate) | intern | finance_admin (legacy)
-  code        String  @unique
+  code        String   @unique
   name        String
   description String?
+  /// Page keys (src/platform/pages.ts) switched off for everyone with this
+  /// role: Settings → Roles & permissions → "Selected". A login can still
+  /// have one switched back on (User.extraPages).
+  hiddenPages String[] @default([])
 
   permissions RolePermission[]
   users       User[]
@@ -114,6 +118,27 @@ model Role {
   createdBy String?
   updatedBy String?
   deletedAt DateTime?
+}
+
+/// A named page set for one role, e.g. "GST intern": the pages
+/// (src/platform/pages.ts keys) a login on it can open. Editing it changes
+/// every login on it; deleting it returns them to the role's pages.
+model AccessTemplate {
+  id             String   @id @default(uuid())
+  organisationId String
+  /// The role it is for (intern). Ignored for a login holding another role.
+  roleCode       String
+  name           String
+  pages          String[] @default([])
+
+  users User[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  createdBy String?
+  updatedBy String?
+
+  @@unique([organisationId, roleCode, name])
 }
 
 model Permission {
@@ -167,10 +192,15 @@ model User {
   // pages the role gives but switched OFF, and pages beyond the role switched ON.
   hiddenPages        String[]  @default([])
   extraPages         String[]  @default([])
+  // Access template (Settings → Access templates): the page set this login
+  // starts from instead of its role's. Applies only while the login holds
+  // the template's role; hiddenPages / extraPages adjust it per person.
+  accessTemplateId   String?
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  role         Role         @relation(fields: [roleId], references: [id])
-  employee     Employee?    @relation(fields: [employeeId], references: [id])
+  organisation   Organisation    @relation(fields: [organisationId], references: [id])
+  role           Role            @relation(fields: [roleId], references: [id])
+  employee       Employee?       @relation(fields: [employeeId], references: [id])
+  accessTemplate AccessTemplate? @relation(fields: [accessTemplateId], references: [id], onDelete: SetNull)
 
   notifications       Notification[]
   pushSubscriptions   PushSubscription[]
@@ -1483,7 +1513,7 @@ model Task {
 
   /// Set when the task was raised automatically: 'service_added' (a service
   /// was added to a client). Null = raised by a person.
-  source              String?
+  source String?
 
   // ── Task module (work-time tracking) ────────────────────────────────
   /// low | medium | high | urgent
