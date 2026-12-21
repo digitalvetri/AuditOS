@@ -831,6 +831,14 @@ clientsRouter.post('/:id/gst/branches', handler(async (req, res) => {
     throw ApiError.badRequest('Set up the client\'s main GST registration first.', { gstin: 'This client has no main GSTIN yet.' })
   }
   if (branches.some((x) => x.gstin === gstin)) throw ApiError.conflict('duplicate_gstin', 'This client already has that GSTIN.')
+  // A GSTIN belongs to one business: refuse one already used by another client.
+  const elsewhere = await prisma.gstProfile.findFirst({
+    where: { gstin, deletedAt: null, clientId: { not: req.params.id } },
+    select: { client: { select: { companyName: true } } },
+  }) ?? await prisma.client.findFirst({
+    where: { gstin, deletedAt: null, id: { not: req.params.id } }, select: { companyName: true },
+  }).then((c) => (c ? { client: c } : null))
+  if (elsewhere) throw ApiError.conflict('gstin_in_use', `That GSTIN is already used by ${elsewhere.client.companyName}.`)
   const main = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: req.params.id, isMain: true, ...alive } })
   const assignee = typeof b.assigned_employee_id === 'string' && b.assigned_employee_id ? b.assigned_employee_id : main.assignedEmployeeId
   if (assignee && assignee !== main.assignedEmployeeId

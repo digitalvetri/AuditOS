@@ -7023,6 +7023,9 @@ model ClientChecklistItem {
   organisationId String
   kind           String  @default("gst")
   clientId       String
+  /// Which GST registration the item belongs to: "" = the client's main one,
+  /// else the branch's GstProfile id. Branches keep separate checklists.
+  branchKey      String  @default("")
   serviceId      String?
   categoryId     String?
 
@@ -7055,7 +7058,7 @@ model ClientChecklistItem {
   deletedAt    DateTime?
   Organisation Organisation @relation(fields: [organisationId], references: [id])
 
-  @@unique([clientId, kind, serviceId])
+  @@unique([clientId, kind, branchKey, serviceId])
   @@index([clientId, kind])
   @@index([status])
   @@index([assignedToId])

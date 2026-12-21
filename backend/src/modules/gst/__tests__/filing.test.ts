@@ -379,6 +379,51 @@ describe('data received', () => {
     await syncGstEnrolment(prisma, { clientId: c.id })
     expect((await prisma.gstProfile.findMany({ where: { clientId: c.id, active: true } })).length).toBe(2)
 
+    // Never mixed: a GSTIN already used by another client is refused.
+    const other = await gstClient({ gstin: '24AAPFU0939F1ZV' })
+    expect((await api(`/api/clients/${c.id}/gst/branches`, { method: 'POST', body: { branch_name: 'Gujarat', gstin: '24AAPFU0939F1ZV' } })).status).toBe(409)
+    expect(other.id).toBeTruthy()
+
+    // Never mixed: the acknowledgement file names the branch and its GSTIN.
+    const branchPeriod = await prisma.gstCompliancePeriod.findFirstOrThrow({ where: { gstProfileId: add.body.id, period: last } })
+    await prisma.gstFiling.updateMany({ where: { compliancePeriodId: branchPeriod.id, returnType: 'GSTR-1' }, data: { status: 'filed', arn: 'AA2911260000001', filedAt: new Date() } })
+    const form = new FormData()
+    form.append('file', new Blob([Buffer.from('%PDF-1.4\n%%EOF\n')], { type: 'application/pdf' }), 'ack.pdf')
+    const up = await fetch(`${base}/api/gst/periods/${branchPeriod.id}/stages/gstr1/ack`, { method: 'POST', headers: { Cookie: cookie }, body: form })
+    expect(up.status).toBe(201)
+    const ackDoc = await prisma.clientDocument.findFirstOrThrow({ where: { id: ((await up.json()) as { data: { document_id: string } }).data.document_id } })
+    expect(ackDoc.name).toContain('Bengaluru (29AAPFU0939F1ZV)')
+
+    // Never mixed: each branch has its own GST checklist.
+    const catalog = await api('/api/checklists/gst/catalog')
+    const svc = catalog.body.services[0].id
+    expect((await api(`/api/checklists/gst/clients/${c.id}/initialize?gst_profile_id=${add.body.id}`, { method: 'POST', body: { service_ids: [svc] } })).status).toBe(201)
+    expect((await api(`/api/checklists/gst/clients/${c.id}?gst_profile_id=${add.body.id}`)).body.items).toHaveLength(1)
+    expect((await api(`/api/checklists/gst/clients/${c.id}`)).body.items).toHaveLength(0)
+    // The same service can be on the main checklist too, separately.
+    expect((await api(`/api/checklists/gst/clients/${c.id}/initialize`, { method: 'POST', body: { service_ids: [svc] } })).status).toBe(201)
+    expect((await api(`/api/checklists/gst/clients/${c.id}`)).body.items).toHaveLength(1)
+    // Another client's branch id is refused.
+    expect((await api(`/api/checklists/gst/clients/${other.id}?gst_profile_id=${add.body.id}`)).status).toBe(404)
+
+    // Never mixed: the GST client view shows the chosen branch, without the main one's returns.
+    const view = await api(`/api/gst/client-view/${c.id}?gst_profile_id=${add.body.id}`)
+    expect(view.body.gst_profile).toMatchObject({ gstin: '29AAPFU0939F1ZV', is_main: false })
+    expect(view.body.client.name).toContain('Bengaluru')
+    expect((await api(`/api/gst/client-view/${c.id}`)).body.gst_profile.gstin).toBe('27AAPFU0939F1ZV')
+
+    // Never mixed: reminders list the branch under its own name and key.
+    const upcoming = await computeUpcoming(prisma, { today: istToday(), clientIdFilter: [c.id] })
+    const names = new Set(upcoming.map((u) => u.clientName))
+    const keys = upcoming.map((u) => u.key)
+    expect(new Set(keys).size).toBe(keys.length)
+    // Each item's name matches its own GSTIN: a branch item is never shown under the main name.
+    for (const u of upcoming) {
+      if (u.gstin === '29AAPFU0939F1ZV') expect(u.clientName).toContain('Bengaluru (29AAPFU0939F1ZV)')
+      else expect(u.clientName).not.toContain('Bengaluru')
+    }
+    expect(names.size).toBeGreaterThan(0)
+
     // Switch the branch off: it leaves the board; the main one cannot be switched off here.
     expect((await api(`/api/clients/${c.id}/gst/branches/${main.body.id}`, { method: 'PATCH', body: { active: false } })).status).toBe(400)
     const off = await api(`/api/clients/${c.id}/gst/branches/${add.body.id}`, { method: 'PATCH', body: { active: false, branch_name: 'Bengaluru office' } })

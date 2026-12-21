@@ -266,8 +266,11 @@ function ClientHeader({ client }: { client: ClientDetail }) {
     queries: periods.map((p) => ({ queryKey: ['gst', 'client-dashboard', p], queryFn: () => gstApi.clientDashboard(p), enabled: seesGst, staleTime: 120_000 })),
   });
   const gst = seesGst && gstQueries.every((q) => q.isSuccess) ? gstHistory(periods, gstQueries.map((q) => q.data)) : undefined;
-  const row = gst?.byClient.get(client.id);
-  const gstOverdue = row ? [...row.values()].filter((p) => p.state === 'overdue').length : null;
+  // One count per GST registration: the main one, then each branch, never added together.
+  const gstOverdue = gst ? [...gst.byProfile.values()]
+    .filter((p) => p.client_id === client.id)
+    .sort((x, y) => Number(y.is_main) - Number(x.is_main))
+    .map((p) => ({ label: p.is_main ? null : p.branch_name, n: [...p.rows.values()].filter((c) => c.state === 'overdue').length })) : null;
   const m = money.data?.clients.find((c) => c.client_id === client.id);
   const primary = client.contacts.find((c) => c.is_primary) ?? client.contacts[0];
   const pinned = isPinned(client.id);
@@ -285,9 +288,9 @@ function ClientHeader({ client }: { client: ClientDetail }) {
   if (seesBilling) stats.push(m && m.overdue_paise > 0
     ? { label: 'Overdue', value: formatINR(m.overdue_paise / 100), tone: 'bad' }
     : { label: 'Outstanding', value: m ? formatINR(m.pending_paise / 100) : '₹0' });
-  if (seesGst && gstOverdue !== null) stats.push({
-    label: 'GST overdue', value: `${gstOverdue} of 6`, tone: gstOverdue ? 'bad' : 'ok',
-    hint: 'Return periods in the last six with a GSTR-1 or GSTR-3B past due and not filed',
+  if (seesGst && gstOverdue) for (const g of gstOverdue) stats.push({
+    label: gstOverdue.length > 1 ? `GST overdue · ${g.label ?? 'Main'}` : 'GST overdue', value: `${g.n} of 6`, tone: g.n ? 'bad' : 'ok',
+    hint: 'Return periods in the last six with a GSTR-1 or GSTR-3B past due and not filed — for this GSTIN only',
   });
 
   return (
@@ -765,7 +768,11 @@ function GstTab({ client }: { client: ClientDetail }) {
   return (
     <div className="space-y-6">
       <GstProfileSection client={client}>
-        <GstChecklist clientId={client.id} clientName={client.company_name} />
+        {(branch) => (
+          // key: switching branch starts that branch's own checklist afresh.
+          <GstChecklist key={branch?.id ?? 'main'} clientId={client.id} branchId={branch?.id ?? null}
+            clientName={branch ? `${client.company_name} — ${branchLabel(branch)}` : client.company_name} />
+        )}
       </GstProfileSection>
     </div>
   );
@@ -845,7 +852,11 @@ const branchLabel = (b: { is_main: boolean; branch_name: string | null; state: s
   b.is_main ? (b.branch_name || 'Main') : (b.branch_name || b.state || 'Branch');
 
 /** The branch switch (top right), then `children` (the checklist), then the chosen branch's profile. */
-function GstProfileSection({ client, children }: { client: ClientDetail; children?: React.ReactNode }) {
+function GstProfileSection({ client, children }: {
+  client: ClientDetail;
+  /** Rendered under the switch with the branch on screen (null = main). */
+  children?: (branch: GstProfile | null) => React.ReactNode;
+}) {
   const { session } = useAuth();
   const canManage = can(session?.role.code, 'workstation.gst.manage', 'self');
   // The branch on screen; null = the client's main GST registration.
@@ -861,14 +872,14 @@ function GstProfileSection({ client, children }: { client: ClientDetail; childre
       {(profile: GstProfile | null) =>
         !profile ? (
           <div className="space-y-6">
-            {children}
+            {children?.(null)}
             <Card><div className="px-4 py-6 text-13 text-neutral-500">This client is not GST-registered in JNS Accounting Solutions.</div></Card>
           </div>
         ) : (
           <div className="space-y-6">
             <GstBranchSwitch branches={profile.branches} current={profile.id} canManage={canManage}
               onPick={(id) => setBranchId(id)} onAdd={() => setAdding(true)} />
-            {children}
+            {children?.(profile.is_main ? null : profile)}
             {adding ? <AddGstBranch clientId={client.id} onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setBranchId(id); }} /> : null}
             <Card title={profile.branches.length > 1 ? `GST profile — ${branchLabel(profile)}` : 'GST profile'}>
               <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">

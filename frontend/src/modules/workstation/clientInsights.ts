@@ -46,20 +46,31 @@ export function periodState(cells: (ClientDashboardCell | null)[]): PeriodState 
 export interface GstHistory {
   periods: string[];
   /** client_id → period → { strip state, raw cells } */
-  byClient: Map<string, Map<string, { state: PeriodState; gstr1: ClientDashboardCell | null; gstr3b: ClientDashboardCell | null }>>;
+  byClient: Map<string, Map<string, GstPeriodCell>>;
+  /** gst_profile_id → that GST registration's own history (main and each branch). */
+  byProfile: Map<string, { client_id: string; is_main: boolean; branch_name: string | null; rows: Map<string, GstPeriodCell> }>;
 }
+type GstPeriodCell = { state: PeriodState; gstr1: ClientDashboardCell | null; gstr3b: ClientDashboardCell | null };
 
 export function gstHistory(periods: string[], responses: (ClientDashboardResponse | undefined)[]): GstHistory {
   const byClient: GstHistory['byClient'] = new Map();
+  const byProfile: GstHistory['byProfile'] = new Map();
   responses.forEach((r, i) => {
     if (!r) return;
     for (const c of r.clients) {
+      const cell = { state: periodState([c.gstr1, c.gstr3b]), gstr1: c.gstr1, gstr3b: c.gstr3b };
+      // Each GST registration (branch) keeps its own history; never merged.
+      const p = byProfile.get(c.gst_profile_id) ?? { client_id: c.client_id, is_main: c.is_main !== false, branch_name: c.branch_name ?? null, rows: new Map() };
+      p.rows.set(periods[i], cell);
+      byProfile.set(c.gst_profile_id, p);
+      // byClient is the client's MAIN registration only.
+      if (c.is_main === false) continue;
       const row = byClient.get(c.client_id) ?? new Map();
-      row.set(periods[i], { state: periodState([c.gstr1, c.gstr3b]), gstr1: c.gstr1, gstr3b: c.gstr3b });
+      row.set(periods[i], cell);
       byClient.set(c.client_id, row);
     }
   });
-  return { periods, byClient };
+  return { periods, byClient, byProfile };
 }
 
 export interface Health { score: number; reasons: string[] }

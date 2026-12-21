@@ -53,6 +53,17 @@ async function callerOrgId(session: Session): Promise<string> {
 
 // ── Master catalogue ──────────────────────────────────────────────────────
 
+/**
+ * `?gst_profile_id=` names a GST branch of the client: its own checklist.
+ * Absent, or the main registration, is the client's main checklist ("").
+ */
+async function branchKeyOf(clientId: string, raw: unknown): Promise<string> {
+  if (typeof raw !== 'string' || !raw) return ''
+  const p = await prisma.gstProfile.findFirst({ where: { id: raw, clientId, deletedAt: null }, select: { id: true, isMain: true } })
+  if (!p) throw ApiError.notFound('No such GST branch for this client.')
+  return p.isMain ? '' : p.id
+}
+
 checklistRouter.get('/:kind/catalog', handler(async (req, res) => {
   const session = requireSession(req)
   requireWorkstation(session, 'workstation.gst.read')
@@ -84,13 +95,13 @@ checklistRouter.get('/:kind/overview', handler(async (req, res) => {
 checklistRouter.get('/:kind/clients/:clientId', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.gst.read')
-  ok(res, await Checklists.list(session, scope, req.params.clientId, kindOf(req.params.kind)))
+  ok(res, await Checklists.list(session, scope, req.params.clientId, kindOf(req.params.kind), await branchKeyOf(req.params.clientId, req.query.gst_profile_id)))
 }))
 
 checklistRouter.get('/:kind/clients/:clientId/items/:id', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.gst.read')
-  ok(res, await Checklists.get(session, scope, req.params.clientId, kindOf(req.params.kind), req.params.id))
+  ok(res, await Checklists.get(session, scope, req.params.clientId, kindOf(req.params.kind), req.params.id, await branchKeyOf(req.params.clientId, req.query.gst_profile_id)))
 }))
 
 checklistRouter.post('/:kind/clients/:clientId/initialize', handler(async (req, res) => {
@@ -100,7 +111,7 @@ checklistRouter.post('/:kind/clients/:clientId/initialize', handler(async (req, 
   const body = parse(z.object({
     service_ids: z.array(z.string()).min(1, 'Pick at least one service.').max(100),
   }), req.body, 'Invalid selection.')
-  ok(res, await Checklists.initialize(session, scope, req.params.clientId, kindOf(req.params.kind), body.service_ids), 201)
+  ok(res, await Checklists.initialize(session, scope, req.params.clientId, kindOf(req.params.kind), body.service_ids, await branchKeyOf(req.params.clientId, req.query.gst_profile_id)), 201)
 }))
 
 checklistRouter.post('/:kind/clients/:clientId/items', handler(async (req, res) => {
@@ -130,7 +141,7 @@ checklistRouter.post('/:kind/clients/:clientId/items', handler(async (req, res) 
     assignedToId: body.assigned_to_id ?? null,
     notes: body.notes ?? null,
     addToMaster: body.add_to_master,
-  }), 201)
+  }, await branchKeyOf(req.params.clientId, req.query.gst_profile_id)), 201)
 }))
 
 checklistRouter.patch('/:kind/clients/:clientId/items/:id', handler(async (req, res) => {
@@ -158,13 +169,13 @@ checklistRouter.patch('/:kind/clients/:clientId/items/:id', handler(async (req, 
   if ('category_id' in req.body) patch.categoryId = body.category_id ?? null
   if ('name' in req.body) patch.name = body.name ?? null
 
-  ok(res, await Checklists.update(session, scope, req.params.clientId, kindOf(req.params.kind), req.params.id, patch))
+  ok(res, await Checklists.update(session, scope, req.params.clientId, kindOf(req.params.kind), req.params.id, patch, await branchKeyOf(req.params.clientId, req.query.gst_profile_id)))
 }))
 
 checklistRouter.delete('/:kind/clients/:clientId/items/:id', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.gst.manage')
   requireManage(session)
-  await Checklists.remove(session, scope, req.params.clientId, kindOf(req.params.kind), req.params.id)
+  await Checklists.remove(session, scope, req.params.clientId, kindOf(req.params.kind), req.params.id, await branchKeyOf(req.params.clientId, req.query.gst_profile_id))
   noContent(res)
 }))

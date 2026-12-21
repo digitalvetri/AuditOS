@@ -7,6 +7,7 @@
  * items come from `buildOverview`, the TDS board's own engine (open items of
  * ended periods only — what the TDS module itself tracks).
  */
+import { gstClientName } from '../gst/branch.js'
 import type { PrismaClient } from '@prisma/client'
 import { addDays, daysBetween } from '../../lib/dates.js'
 import { createRuleResolver, kindsOwed, stateGroupOf, type FilingFrequency, type ReturnKind } from '../gst/dueDate.js'
@@ -84,7 +85,7 @@ export async function gstRows(
           ...base(opts.today, due, done),
           id: `gst:${p.clientId}:${kind}:${period}`,
           source: 'gst',
-          client_id: p.clientId, client_name: p.client.companyName, client_code: p.client.clientCode, entity_type: 'any',
+          client_id: p.clientId, client_name: gstClientName(p.client.companyName, p), client_code: p.client.clientCode, entity_type: 'any',
           form_code: kind, form_name: GST_LABEL[kind], authority: 'gst',
           period_key: period, period_label: `${MON[m - 1]} ${y}`,
           status: done ? 'filed' : c ? 'in_progress' : 'not_started',

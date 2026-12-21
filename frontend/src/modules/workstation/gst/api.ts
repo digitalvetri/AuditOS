@@ -135,6 +135,9 @@ export interface ClientDashboardCell {
 export interface ClientDashboardRow {
   client_id: string;
   gst_profile_id: string;
+  is_main?: boolean;
+  /** Set on a client's other GST registrations; null on the main one. */
+  branch_name?: string | null;
   name: string;
   gstin: string;
   filing_frequency: 'monthly' | 'quarterly';

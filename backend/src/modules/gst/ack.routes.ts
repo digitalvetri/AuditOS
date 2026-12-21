@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { branchLabel } from './branch.js'
 import { Router } from 'express'
 import multer from 'multer'
 import { prisma, alive } from '../../lib/prisma.js'
@@ -40,7 +41,7 @@ async function filingFor(req: Parameters<typeof requireSession>[0], write: boole
     where: { ...alive, id: req.params.id, ...(await periodScopeWhere(session, scope)) },
     include: {
       filings: { where: { ...alive, returnType } },
-      gstProfile: { select: { client: { select: { id: true, organisationId: true, companyName: true } } } },
+      gstProfile: { select: { isMain: true, branchName: true, state: true, gstin: true, client: { select: { id: true, organisationId: true, companyName: true } } } },
     },
   })
   if (!period) throw ApiError.notFound()
@@ -75,7 +76,9 @@ gstAckRouter.post('/periods/:id/stages/:stage/ack', (req, res, next) => {
     where: { code }, update: {},
     create: { organisationId: client.organisationId, code, name: 'GST Returns', description: 'Files uploaded into the GST Returns folder.', sortOrder: 100 },
   })
-  const name = `${returnType} ${label(period.period)} acknowledgement`
+  // A branch's file names the branch and GSTIN, so two branches' files never look alike.
+  const branch = branchLabel(period.gstProfile)
+  const name = `${returnType} ${label(period.period)} acknowledgement${branch ? ` — ${branch} (${period.gstProfile.gstin})` : ''}`
   const safe = file.originalname.replace(/[^A-Za-z0-9._-]/g, '_').slice(-120)
   const existing = filing.ackDocumentId
     ? await prisma.clientDocument.findFirst({ where: { id: filing.ackDocumentId, ...alive }, select: { id: true, currentVersion: true } })

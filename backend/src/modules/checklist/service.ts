@@ -88,9 +88,9 @@ const serviceToApi = (s: {
 
 type ItemRow = Awaited<ReturnType<typeof loadItems>>[number]
 
-function loadItems(clientId: string, kind: ChecklistKind) {
+function loadItems(clientId: string, kind: ChecklistKind, branchKey = '') {
   return prisma.clientChecklistItem.findMany({
-    where: { clientId, kind, deletedAt: null },
+    where: { clientId, kind, branchKey, deletedAt: null },
     include: { service: true, category: true },
     orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
   })
@@ -178,9 +178,9 @@ export const Checklists = {
   },
 
   /** One client's checklist, with the summary the dashboard renders. */
-  async list(session: Session, scope: Scope, clientId: string, kind: ChecklistKind) {
+  async list(session: Session, scope: Scope, clientId: string, kind: ChecklistKind, branchKey = '') {
     await assertCanSeeClient(session, scope, clientId)
-    const rows = await loadItems(clientId, kind)
+    const rows = await loadItems(clientId, kind, branchKey)
     const names = await employeeMap(rows.map((r) => r.assignedToId))
     const today = todayISO()
     const items = rows.map((r) => itemToApi(r, names, today))
@@ -203,7 +203,8 @@ export const Checklists = {
       orderBy: { companyName: 'asc' },
     })
     const rows = await prisma.clientChecklistItem.findMany({
-      where: { kind, deletedAt: null, clientId: { in: clients.map((c) => c.id) } },
+      // The main registration's checklist; branches keep their own.
+      where: { kind, branchKey: '', deletedAt: null, clientId: { in: clients.map((c) => c.id) } },
       include: { service: true },
     })
 
@@ -243,10 +244,10 @@ export const Checklists = {
     }
   },
 
-  async get(session: Session, scope: Scope, clientId: string, kind: ChecklistKind, id: string) {
+  async get(session: Session, scope: Scope, clientId: string, kind: ChecklistKind, id: string, branchKey = '') {
     await assertCanSeeClient(session, scope, clientId)
     const row = await prisma.clientChecklistItem.findFirst({
-      where: { id, clientId, kind, deletedAt: null },
+      where: { id, clientId, kind, branchKey, deletedAt: null },
       include: { service: true, category: true },
     })
     if (!row) throw ApiError.notFound('Checklist item not found.')
@@ -265,7 +266,7 @@ export const Checklists = {
    * §4 — first-time setup. Adds only the services the user ticked; a service
    * already on the checklist is skipped rather than duplicated.
    */
-  async initialize(session: Session, scope: Scope, clientId: string, kind: ChecklistKind, serviceIds: string[]) {
+  async initialize(session: Session, scope: Scope, clientId: string, kind: ChecklistKind, serviceIds: string[], branchKey = '') {
     await assertCanSeeClient(session, scope, clientId)
     const organisationId = await orgIdFor(clientId)
     await ensureCatalog(organisationId, kind)
@@ -274,7 +275,7 @@ export const Checklists = {
       where: { id: { in: serviceIds }, organisationId, kind, deletedAt: null },
     })
     const existing = await prisma.clientChecklistItem.findMany({
-      where: { clientId, kind, serviceId: { in: services.map((s) => s.id) }, deletedAt: null },
+      where: { clientId, kind, branchKey, serviceId: { in: services.map((s) => s.id) }, deletedAt: null },
       select: { serviceId: true },
     })
     const have = new Set(existing.map((e) => e.serviceId))
@@ -283,14 +284,14 @@ export const Checklists = {
       if (have.has(s.id)) continue
       const item = await prisma.clientChecklistItem.create({
         data: {
-          organisationId, kind, clientId, serviceId: s.id, categoryId: s.categoryId,
+          organisationId, kind, clientId, branchKey, serviceId: s.id, categoryId: s.categoryId,
           frequency: s.defaultFrequency, sortOrder: i,
           createdBy: session.userId, updatedBy: session.userId,
         },
       })
       await activity(item.id, 'created', `Added from the ${kind.toUpperCase()} master catalogue.`, session)
     }
-    return this.list(session, scope, clientId, kind)
+    return this.list(session, scope, clientId, kind, branchKey)
   },
 
   /**
@@ -308,7 +309,7 @@ export const Checklists = {
     assignedToId: string | null
     notes: string | null
     addToMaster: boolean
-  }) {
+  }, branchKey = '') {
     await assertCanSeeClient(session, scope, clientId)
     const organisationId = await orgIdFor(clientId)
     await ensureCatalog(organisationId, kind)
@@ -320,7 +321,7 @@ export const Checklists = {
     if (serviceId) {
       const s = await prisma.checklistService.findFirst({ where: { id: serviceId, organisationId, kind, deletedAt: null } })
       if (!s) throw ApiError.notFound('That service is not in the master catalogue.')
-      const dup = await prisma.clientChecklistItem.findFirst({ where: { clientId, kind, serviceId, deletedAt: null } })
+      const dup = await prisma.clientChecklistItem.findFirst({ where: { clientId, kind, branchKey, serviceId, deletedAt: null } })
       if (dup) throw ApiError.badRequest(`${s.name} is already on this client's checklist.`)
       categoryId = categoryId ?? s.categoryId
       frequency = input.frequency || s.defaultFrequency
@@ -340,10 +341,10 @@ export const Checklists = {
       }
     }
 
-    const max = await prisma.clientChecklistItem.aggregate({ where: { clientId, kind }, _max: { sortOrder: true } })
+    const max = await prisma.clientChecklistItem.aggregate({ where: { clientId, kind, branchKey }, _max: { sortOrder: true } })
     const item = await prisma.clientChecklistItem.create({
       data: {
-        organisationId, kind, clientId, serviceId,
+        organisationId, kind, clientId, branchKey, serviceId,
         customName: serviceId && !input.addToMaster ? null : input.name,
         categoryId, description: input.description, frequency,
         dueDate: input.dueDate, assignedToId: input.assignedToId, notes: input.notes,
@@ -353,7 +354,7 @@ export const Checklists = {
     })
     await activity(item.id, 'created', serviceId ? 'Added from the master catalogue.' : 'Custom checklist item.', session)
     if (input.assignedToId) await activity(item.id, 'assigned', null, session)
-    return this.get(session, scope, clientId, kind, item.id)
+    return this.get(session, scope, clientId, kind, item.id, branchKey)
   },
 
   /** Every editable field of ONE client's item. Touches no other client. */
@@ -366,9 +367,9 @@ export const Checklists = {
     description?: string | null
     categoryId?: string | null
     name?: string | null
-  }) {
+  }, branchKey = '') {
     await assertCanSeeClient(session, scope, clientId)
-    const before = await prisma.clientChecklistItem.findFirst({ where: { id, clientId, kind, deletedAt: null } })
+    const before = await prisma.clientChecklistItem.findFirst({ where: { id, clientId, kind, branchKey, deletedAt: null } })
     if (!before) throw ApiError.notFound('Checklist item not found.')
 
     if (patch.status && !(CHECKLIST_STATUSES as readonly string[]).includes(patch.status)) {
@@ -401,13 +402,13 @@ export const Checklists = {
     if (patch.dueDate !== undefined && patch.dueDate !== before.dueDate) {
       await activity(id, 'due_date_changed', `${before.dueDate ?? '—'} → ${patch.dueDate ?? '—'}`, session)
     }
-    return this.get(session, scope, clientId, kind, id)
+    return this.get(session, scope, clientId, kind, id, branchKey)
   },
 
   /** Removes the item from THIS client only; the master service is untouched. */
-  async remove(session: Session, scope: Scope, clientId: string, kind: ChecklistKind, id: string) {
+  async remove(session: Session, scope: Scope, clientId: string, kind: ChecklistKind, id: string, branchKey = '') {
     await assertCanSeeClient(session, scope, clientId)
-    const row = await prisma.clientChecklistItem.findFirst({ where: { id, clientId, kind, deletedAt: null } })
+    const row = await prisma.clientChecklistItem.findFirst({ where: { id, clientId, kind, branchKey, deletedAt: null } })
     if (!row) throw ApiError.notFound('Checklist item not found.')
     await prisma.clientChecklistItem.update({ where: { id }, data: { deletedAt: new Date(), updatedBy: session.userId } })
   },
