@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Play, Pause, Square, CheckCircle2 } from 'lucide-react';
@@ -28,10 +28,19 @@ export function TaskListPage() {
   const canManage = can(session?.role.code, 'workstation.task.manage', 'self');
   const navigate = useNavigate();
 
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   // ?employee_id=unassigned opens straight onto the tasks waiting to be handed out.
   const [filters, setFilters] = useState<TaskFilters>({ status: 'all', priority: 'all', sort: 'newest', limit: 50, employee_id: params.get('employee_id') ?? undefined });
   const [showCreate, setShowCreate] = useState(false);
+  // ?add=1 (the top bar's Create → Task) opens the form, then drops the flag so
+  // choosing it again while already on this page reopens it.
+  useEffect(() => {
+    if (params.get('add') !== '1') return;
+    if (canManage) setShowCreate(true);
+    const next = new URLSearchParams(params);
+    next.delete('add');
+    setParams(next, { replace: true });
+  }, [params, setParams, canManage]);
 
   const dashboardQ = useQuery({
     queryKey: ['tasks.dashboard'],

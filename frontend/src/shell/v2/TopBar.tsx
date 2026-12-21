@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ChevronDown, FileSignature, Handshake, Menu, Moon, PhoneCall, Plane, Plus, ReceiptText, Receipt,
+  ChevronDown, ClipboardList, FileSignature, Handshake, Menu, Moon, PhoneCall, Plane, Plus, ReceiptText, Receipt,
   ScrollText, Search, Sun, UserPlus,
 } from 'lucide-react';
 import { tracksHr, useAuth } from '@/platform/auth/AuthContext';
@@ -189,6 +189,7 @@ function CreateMenu() {
   }, [open]);
 
   const items = [
+    { to: '/workstation/tasks?add=1', label: 'Task', icon: ClipboardList, show: can(role, 'workstation.task.manage', 'self') },
     { to: '/workstation/invoices/new', label: 'Invoice', icon: ReceiptText, show: can(role, 'workstation.invoice.manage', 'self') },
     { to: '/workstation/quotations/new', label: 'Quotation', icon: FileSignature, show: can(role, 'workstation.quotation.manage', 'self') },
     { to: '/workstation/engagement/new', label: 'Engagement letter', icon: ScrollText, show: can(role, 'workstation.engagement.manage', 'self') },
