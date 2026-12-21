@@ -36,7 +36,9 @@ describe('notices register API', () => {
     // Create (JSON) — validation first
     const bad = await api('/api/notices-register', { method: 'POST', cookie: md.cookie, body: { client_id: mine.id, authority: 'nope', notice_date: '2026-13-01' } })
     expect(bad.status).toBe(400)
-    expect(Object.keys(bad.body.error.details)).toEqual(expect.arrayContaining(['authority', 'section', 'notice_date']))
+    // Section is optional when adding (stored blank).
+    expect(Object.keys(bad.body.error.details)).toEqual(expect.arrayContaining(['authority', 'notice_date']))
+    expect(Object.keys(bad.body.error.details)).not.toContain('section')
     const created = await api('/api/notices-register', {
       method: 'POST', cookie: md.cookie,
       body: { client_id: mine.id, authority: 'income_tax', section: '143(2)', notice_date: '2026-09-01', response_due_date: '2026-09-15', din: 'ITBA/AST/S/143(2)/2026', demand_paise: 1250000, assessment_year: '2025-26' },

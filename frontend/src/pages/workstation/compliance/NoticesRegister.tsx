@@ -19,7 +19,7 @@ import {
   type ChipTone,
 } from '@/modules/compliance/ui';
 import {
-  COMMON_SECTIONS, NOTICE_AUTHORITIES, NOTICE_STATUSES, NOTICE_STATUS_LABEL, gstNoticePage, noticesRegisterApi,
+NOTICE_AUTHORITIES, NOTICE_STATUSES, NOTICE_STATUS_LABEL, gstNoticePage, noticesRegisterApi,
   noticesRegisterKeys, type NoticePatch, type RegisterNotice,
 } from '@/modules/noticesRegister/api';
 import { confirmAction } from '@/components/ConfirmDialog';
@@ -228,27 +228,22 @@ function AddNotice({ clients, assignees, onClose }: { clients: Opt[]; assignees:
   const qc = useQueryClient();
   const toast = useToast();
   const [f, setF] = useState({
-    client_id: '', authority: 'income_tax', section: '', section_other: '', reference_no: '', din: '',
-    notice_date: istToday(), assessment_year: '', response_due_date: '', hearing_date: '', demand: '',
+    client_id: '', authority: 'income_tax', reference_no: '',
+    notice_date: istToday(), assessment_year: '', hearing_date: '', demand: '',
     assigned_employee_id: '', summary: '',
   });
   const [file, setFile] = useState<File | null>(null);
   const up = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((s) => ({ ...s, [k]: e.target.value }));
-  const sections = COMMON_SECTIONS[f.authority] ?? [];
-  const section = f.section === '__other' || !sections.length ? f.section_other.trim() : f.section;
-
   const save = useMutation({
     mutationFn: () => {
       const form = new FormData();
       const put = (k: string, v: string | null | undefined) => { if (v) form.append(k, v); };
       put('client_id', f.client_id);
       put('authority', f.authority);
-      put('section', section);
+      // One field holds the reference number or the DIN.
       put('reference_no', f.reference_no.trim());
-      put('din', f.din.trim());
       put('notice_date', f.notice_date);
       put('assessment_year', f.assessment_year.trim());
-      put('response_due_date', f.response_due_date);
       put('hearing_date', f.hearing_date);
       const demand = rupeesToPaise(f.demand);
       if (demand !== null) form.append('demand_paise', String(demand));
@@ -261,7 +256,7 @@ function AddNotice({ clients, assignees, onClose }: { clients: Opt[]; assignees:
     onError: (e) => toast.push('error', errorText(e)),
   });
   const errs = fieldErrors(save.error);
-  const ok = f.client_id && section && f.notice_date;
+  const ok = f.client_id && f.notice_date;
 
   return (
     <Modal open title="Add notice" onClose={onClose} width="w-[680px]"
@@ -282,41 +277,18 @@ function AddNotice({ clients, assignees, onClose }: { clients: Opt[]; assignees:
           </select>
         </Labelled>
         <Labelled label="Authority">
-          <select className={fieldClass} value={f.authority} onChange={(e) => setF((s) => ({ ...s, authority: e.target.value, section: '' }))}>
+          <select className={fieldClass} value={f.authority} onChange={up('authority')}>
             {NOTICE_AUTHORITIES.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
           </select>
         </Labelled>
-        <Labelled label="Section" hint={errs.section}>
-          {sections.length ? (
-            <select className={fieldClass} value={f.section} onChange={up('section')}>
-              <option value="">Choose…</option>
-              {sections.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-              <option value="__other">Other…</option>
-            </select>
-          ) : (
-            <input className={fieldClass} value={f.section_other} onChange={up('section_other')} placeholder="Section / notice type" />
-          )}
+        <Labelled label="Assessment year">
+          <input className={fieldClass} value={f.assessment_year} onChange={up('assessment_year')} placeholder="2025-26" />
         </Labelled>
-        {sections.length && f.section === '__other' ? (
-          <Labelled label="Other section">
-            <input className={fieldClass} value={f.section_other} onChange={up('section_other')} placeholder="e.g. 133(6)" />
-          </Labelled>
-        ) : (
-          <Labelled label="Assessment year">
-            <input className={fieldClass} value={f.assessment_year} onChange={up('assessment_year')} placeholder="2025-26" />
-          </Labelled>
-        )}
-        <Labelled label="Reference no.">
-          <input className={fieldClass} value={f.reference_no} onChange={up('reference_no')} />
-        </Labelled>
-        <Labelled label="DIN">
-          <input className={fieldClass} value={f.din} onChange={up('din')} placeholder="ITBA/…" />
+        <Labelled label="Reference no. / DIN">
+          <input className={fieldClass} value={f.reference_no} onChange={up('reference_no')} placeholder="Reference number or DIN (ITBA/…)" />
         </Labelled>
         <Labelled label="Notice date" hint={errs.notice_date}>
           <input type="date" className={fieldClass} value={f.notice_date} onChange={up('notice_date')} />
-        </Labelled>
-        <Labelled label="Reply due by" hint={errs.response_due_date}>
-          <input type="date" className={fieldClass} value={f.response_due_date} onChange={up('response_due_date')} />
         </Labelled>
         <Labelled label="Hearing date">
           <input type="date" className={fieldClass} value={f.hearing_date} onChange={up('hearing_date')} />
@@ -378,7 +350,7 @@ function EditNotice({ notice, assignees, canManage, onClose, original }: { notic
   });
   const errs = fieldErrors(save.error);
   return (
-    <Modal open title={`${notice.section ?? 'Notice'} — ${notice.client_name ?? ''}`} onClose={onClose} width="w-[640px]"
+    <Modal open title={`${notice.section || notice.kind || 'Notice'} — ${notice.client_name ?? ''}`} onClose={onClose} width="w-[640px]"
       footer={<>
         <Button size="sm" variant="ghost" onClick={onClose}>Cancel</Button>
         <Button size="sm" variant="primary" disabled={save.isPending} onClick={() => save.mutate()}>Save</Button>

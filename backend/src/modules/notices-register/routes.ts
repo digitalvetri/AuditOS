@@ -136,7 +136,10 @@ function noticeFields(b: Record<string, unknown>, partial: boolean): { data: Rec
     if (!NOTICE_AUTHORITIES.includes(b.authority as never)) errors.authority = `One of ${NOTICE_AUTHORITIES.join(', ')}.`
     else data.authority = b.authority
   }
-  if (req('section')) { if (!str(b.section)) errors.section = 'Required, e.g. 143(2).'; else data.section = str(b.section)!.slice(0, 60) }
+  // Section is optional when a notice is added (the Add notice form no longer
+  // asks for it; stored blank). An edit that sends it must not blank it.
+  if (!partial) data.section = str(b.section)?.slice(0, 60) ?? ''
+  else if (b.section !== undefined) { if (!str(b.section)) errors.section = 'Required, e.g. 143(2).'; else data.section = str(b.section)!.slice(0, 60) }
   if (req('notice_date')) { if (!isIsoDate(b.notice_date)) errors.notice_date = 'YYYY-MM-DD.'; else data.noticeDate = b.notice_date }
   for (const [k, col] of [['response_due_date', 'responseDueDate'], ['hearing_date', 'hearingDate'], ['reply_filed_on', 'replyFiledOn']] as const) {
     if (b[k] === undefined) continue
