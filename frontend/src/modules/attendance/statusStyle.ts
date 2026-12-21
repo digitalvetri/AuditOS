@@ -8,6 +8,8 @@ export function styleForStatus(status: AttendanceStatus): { label: string; varia
       return { label: 'Present', variant: 'ok' };
     case 'late':
       return { label: 'Late', variant: 'pending' };
+    case 'early_leave':
+      return { label: 'Left Early', variant: 'pending' };
     case 'absent':
       return { label: 'Absent', variant: 'problem' };
     case 'half_day':

@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma.js'
 import { daysBetween, istToday } from '../lib/dates.js'
 import { haversineMeters } from '../lib/geo.js'
 import { rateLimit } from '../lib/rateLimit.js'
-import { computeCheckInStatus, computeCheckOutStatus } from '../domain/attendanceStatus.js'
+import { computeCheckInStatus, computeCheckOutStatus, DEFAULT_RULES, type AttendanceRules } from '../domain/attendanceStatus.js'
 import { can, requireSession, type Session } from '../platform/auth.js'
 import { writeAudit } from '../platform/audit.js'
 import { notifyEmployee, notifyUser } from '../platform/notify.js'
@@ -41,6 +41,23 @@ async function requireOwnEmployee(session: Session) {
     throw ApiError.unprocessable('hr_exempt', 'Attendance is not tracked for this account.')
   }
   return emp
+}
+
+/** The employee's office hours (Settings → Office hours), or the built-in defaults. */
+async function rulesFor(
+  employeeId: string,
+  db: Pick<typeof prisma, 'employee'> = prisma,
+): Promise<AttendanceRules> {
+  const emp = await db.employee.findUnique({ where: { id: employeeId }, select: { workSchedule: true } })
+  const s = emp?.workSchedule
+  if (!s || s.deletedAt) return DEFAULT_RULES
+  return {
+    standardStart: s.standardStart,
+    standardEnd: s.standardEnd,
+    lateGraceMinutes: s.lateGraceMinutes,
+    halfDayHours: s.halfDayHours,
+    breakMinutes: s.breakMinutes,
+  }
 }
 
 // ── POST /api/attendance/check-in ────────────────────────────────────────
@@ -79,7 +96,7 @@ attendanceRouter.post('/check-in', handler(async (req, res) => {
     offSiteReason: null,
     workedMinutes: null,
     breakMinutes: null,
-    status: computeCheckInStatus(now),
+    status: computeCheckInStatus(now, await rulesFor(employee.id)),
     source: 'web',
     correctionStatus: 'none',
     updatedBy: session.userId,
@@ -122,7 +139,7 @@ attendanceRouter.post('/check-out', handler(async (req, res) => {
   }
 
   const now = new Date()
-  const { status, workedMinutes, breakMinutes } = computeCheckOutStatus(row.checkInAt, now)
+  const { status, workedMinutes, breakMinutes } = computeCheckOutStatus(row.checkInAt, now, await rulesFor(employee.id))
 
   const updated = await prisma.attendance.update({
     where: { id: row.id },
@@ -176,7 +193,7 @@ attendanceRouter.get('/today', handler(async (req, res) => {
     })
     counts = {
       total: ids.length,
-      present: rows.filter((r) => r.status === 'present').length,
+      present: rows.filter((r) => r.status === 'present' || r.status === 'early_leave').length,
       late: rows.filter((r) => r.status === 'late').length,
       absent: ids.length - rows.filter((r) => r.checkInAt).length,
       wfh: rows.filter((r) => r.status === 'wfh').length,
@@ -317,16 +334,17 @@ attendanceRouter.post('/corrections/:id/approve', handler(async (req, res) => {
     const checkIn = corr.requestedCheckInAt ?? existing?.checkInAt ?? null
     const checkOut = corr.requestedCheckOutAt ?? existing?.checkOutAt ?? null
 
+    const rules = await rulesFor(corr.employeeId, tx)
     let status = 'absent'
     let workedMinutes: number | null = null
     let breakMinutes: number | null = null
     if (checkIn && checkOut) {
-      const computed = computeCheckOutStatus(checkIn, checkOut)
+      const computed = computeCheckOutStatus(checkIn, checkOut, rules)
       status = existing?.status === 'wfh' ? 'wfh' : computed.status
       workedMinutes = computed.workedMinutes
       breakMinutes = computed.breakMinutes
     } else if (checkIn) {
-      status = existing?.status === 'wfh' ? 'wfh' : computeCheckInStatus(checkIn)
+      status = existing?.status === 'wfh' ? 'wfh' : computeCheckInStatus(checkIn, rules)
     }
 
     const row = await tx.attendance.upsert({

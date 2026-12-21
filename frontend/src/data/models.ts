@@ -143,6 +143,8 @@ export interface WorkSchedule extends Auditable {
   full_day_hours: number; // 8.0
   half_day_hours: number; // 4.0
   break_minutes: number; // 60
+  /** Minutes after standard_start before a check-in is Late. */
+  late_grace_minutes: number; // 15
   /** Bitmask Mon..Sun or list; we use list of ISO weekday numbers 1..7. */
   working_days: number[];
   /** 2nd/4th Saturday off encoded as a rule ID; scaffold uses a flag. */
@@ -216,6 +218,7 @@ export interface ArticledTraining extends Auditable {
 export type AttendanceStatus =
   | 'present'
   | 'late'
+  | 'early_leave'
   | 'absent'
   | 'half_day'
   | 'wfh'

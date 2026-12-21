@@ -4,7 +4,7 @@
  */
 import type { ReactNode } from 'react';
 import {
-  BadgePercent, Briefcase, Building2, CalendarDays, CalendarRange, Hash, KeyRound, LayoutTemplate, MapPin, Receipt, Settings, ShieldCheck, Users,
+  BadgePercent, Briefcase, Building2, CalendarDays, CalendarRange, Clock, Hash, KeyRound, LayoutTemplate, MapPin, Receipt, Settings, ShieldCheck, Users,
 } from 'lucide-react';
 import { Button } from '@/components/Button';
 
@@ -14,6 +14,7 @@ const LOOK: Record<string, { Icon: typeof Settings; bg: string; fg: string }> = 
   'Designations': { Icon: Briefcase, bg: '#f5f1ff', fg: '#5b33c4' },
   'Work locations': { Icon: MapPin, bg: '#e9f9f1', fg: '#047857' },
   'Holiday calendar': { Icon: CalendarDays, bg: '#fff7e6', fg: '#b45309' },
+  'Office hours': { Icon: Clock, bg: '#efeafd', fg: '#6941d9' },
   'Leave types': { Icon: CalendarRange, bg: '#e9f9f1', fg: '#047857' },
   'Expense categories': { Icon: Receipt, bg: '#fff7e6', fg: '#b45309' },
   'Statutory rates': { Icon: BadgePercent, bg: '#f5f1ff', fg: '#5b33c4' },

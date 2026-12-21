@@ -220,13 +220,13 @@ function AttendanceReportView({ filters }: { filters: FilterState }) {
   });
   return (
     <Wrapper q={q} onExport={(data: AttendanceReport) => exportCsv('attendance', data.items, [
-      'employee_code', 'full_name', 'department_id', 'days_recorded', 'present', 'late', 'half_day', 'wfh', 'absent', 'on_leave', 'missing_check_out', 'off_site_days', 'hours',
+      'employee_code', 'full_name', 'department_id', 'days_recorded', 'present', 'late', 'early_leave', 'half_day', 'wfh', 'absent', 'on_leave', 'missing_check_out', 'off_site_days', 'hours',
     ])}>
       {(data: AttendanceReport) => (
         <Table
-          columns={['Code', 'Name', 'Dept', 'Days', 'Present', 'Late', 'Half', 'WFH', 'Absent', 'Leave', 'Missing', 'Off-site', 'Hours']}
+          columns={['Code', 'Name', 'Dept', 'Days', 'Present', 'Late', 'Left early', 'Half', 'WFH', 'Absent', 'Leave', 'Missing', 'Off-site', 'Hours']}
           rows={data.items.map((r) => [
-            r.employee_code, r.full_name, r.department_id, r.days_recorded, r.present, r.late, r.half_day, r.wfh, r.absent, r.on_leave, r.missing_check_out, r.off_site_days, r.hours,
+            r.employee_code, r.full_name, r.department_id, r.days_recorded, r.present, r.late, r.early_leave, r.half_day, r.wfh, r.absent, r.on_leave, r.missing_check_out, r.off_site_days, r.hours,
           ])}
           testId="attendance-report"
         />

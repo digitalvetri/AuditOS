@@ -7,11 +7,12 @@
  */
 import { useSearchParams } from 'react-router-dom';
 import {
-  BadgePercent, Building2, CalendarDays, CalendarRange, Hash, KeyRound, LayoutTemplate, Receipt, ShieldCheck, Users,
+  BadgePercent, Building2, CalendarDays, CalendarRange, Clock, Hash, KeyRound, LayoutTemplate, Receipt, ShieldCheck, Users,
 } from 'lucide-react';
 import { useAuth } from '@/platform/auth/AuthContext';
 import { can } from '@/platform/rbac/can';
 import { HolidaysSection } from '@/modules/settings/HolidaysSection';
+import { OfficeHoursSection } from '@/modules/settings/OfficeHoursSection';
 import { LeaveTypesSection } from '@/modules/settings/LeaveTypesSection';
 import { ExpenseCategoriesSection } from '@/modules/settings/ExpenseCategoriesSection';
 import { StatutoryRatesSection } from '@/modules/settings/StatutoryRatesSection';
@@ -24,6 +25,7 @@ import { ListHeader } from '@/modules/workstation/listUi';
 
 type Section =
   | 'holidays'
+  | 'office-hours'
   | 'leave-types'
   | 'expense-categories'
   | 'statutory-rates'
@@ -43,6 +45,7 @@ const GROUP_TINT: Record<string, { bg: string; fg: string }> = {
 
 const SECTIONS: { id: Section; label: string; group: string; icon: typeof Building2 }[] = [
   { id: 'holidays', label: 'Holiday calendar', group: 'Time & Leave', icon: CalendarDays },
+  { id: 'office-hours', label: 'Office hours', group: 'Time & Leave', icon: Clock },
   { id: 'leave-types', label: 'Leave types', group: 'Time & Leave', icon: CalendarRange },
   { id: 'expense-categories', label: 'Expense categories', group: 'Finance', icon: Receipt },
   { id: 'statutory-rates', label: 'Statutory rates', group: 'Finance', icon: BadgePercent },
@@ -140,6 +143,7 @@ export function SettingsPage() {
         </aside>
         <main data-testid={`settings-section-${section}`} className="m-form min-w-0">
           {section === 'holidays' ? <HolidaysSection /> : null}
+          {section === 'office-hours' ? <OfficeHoursSection /> : null}
           {section === 'leave-types' ? <LeaveTypesSection /> : null}
           {section === 'expense-categories' ? <ExpenseCategoriesSection /> : null}
           {section === 'statutory-rates' ? <StatutoryRatesSection /> : null}
