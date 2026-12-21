@@ -130,6 +130,8 @@ beforeEach(async () => {
   await prisma.payrollItem.deleteMany({})
   await prisma.payrollRun.deleteMany({})
   await prisma.salaryStructure.deleteMany({})
+  // Other suites add employees through the API, which seeds leave balances.
+  await prisma.leaveBalance.deleteMany({})
   await prisma.employee.deleteMany({})
 })
 
