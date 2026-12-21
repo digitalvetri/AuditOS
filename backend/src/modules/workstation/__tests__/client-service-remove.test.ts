@@ -56,10 +56,10 @@ describe('DELETE /api/services/:id', () => {
     const c = await h.client(md.emp.id, { status: 'onboarding', gstin: GSTIN })
     const add = await h.api(`/api/clients/${c.id}/services`, md.cookie, { method: 'POST', body: { service_ids: [gstFilingId] } })
     expect(add.status, JSON.stringify(add.body)).toBe(201)
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).active).toBe(true)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).active).toBe(true)
     const r = await h.api(`/api/services/${add.body.items[0].id}`, md.cookie, { method: 'DELETE' })
     expect(r.status, JSON.stringify(r.body)).toBe(200)
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).active).toBe(false)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).active).toBe(false)
   })
 
   it('needs workstation.service.manage', async () => {

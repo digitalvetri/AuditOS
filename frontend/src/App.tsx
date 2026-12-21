@@ -24,6 +24,7 @@ const WorkstationCalendarPage = lazy(() => import('@/pages/workstation/Calendar'
 const WorkstationDocumentsPage = lazy(() => import('@/pages/workstation/Documents').then((m) => ({ default: m.DocumentsPage })));
 const TaskListPage = lazy(() => import('@/pages/workstation/tasks/TaskList').then((m) => ({ default: m.TaskListPage })));
 const TaskDetailPage = lazy(() => import('@/pages/workstation/tasks/TaskDetail').then((m) => ({ default: m.TaskDetailPage })));
+const FolderAccessPage = lazy(() => import('@/pages/workstation/documents/FolderAccessPage').then((m) => ({ default: m.FolderAccessPage })));
 const DailyReportPage = lazy(() => import('@/pages/workstation/tasks/DailyReport').then((m) => ({ default: m.DailyReportPage })));
 const TaskReportsPage = lazy(() => import('@/pages/workstation/tasks/TaskReports').then((m) => ({ default: m.TaskReportsPage })));
 const QuotationListPage = lazy(() => import('@/pages/workstation/quotations/QuotationList').then((m) => ({ default: m.QuotationListPage })));
@@ -503,6 +504,7 @@ export default function App() {
               <Route path="workstation/tasks" element={<TaskListPage />} />
               <Route path="workstation/tasks/reports" element={<TaskReportsPage />} />
               <Route path="workstation/tasks/daily-report" element={<DailyReportPage />} />
+              <Route path="workstation/folder-access" element={<FolderAccessPage />} />
               <Route path="workstation/tasks/:taskId" element={<TaskDetailPage />} />
               <Route path="tools" element={<ToolsPage />} />
               <Route path="tools/documents" element={<ToolDocumentsPage />} />

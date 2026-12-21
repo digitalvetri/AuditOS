@@ -6,6 +6,8 @@ export interface FinishValues {
   arn: string; filed_date: string;
   taxable_value?: string; tax_amount?: string;
   tax_liability?: string; eligible_itc?: string; net_payable?: string; payment_date?: string; challan_ref?: string;
+  /** The acknowledgement downloaded from the GST portal (optional). */
+  ack_file?: File | null;
 }
 
 /** Finish a GSTR-1 or GSTR-3B: ARN + filed date are required; amounts are rupees. */
@@ -27,6 +29,10 @@ export function FinishModal({ kind, clientName, period, busy, error, onClose, on
           <Field label="ARN"><input className={inputClass + ' font-mono'} value={v.arn} onChange={set('arn')} placeholder="AA3310260012345" /></Field>
           <Field label="Filed on"><input type="date" className={inputClass} value={v.filed_date} max={today} onChange={set('filed_date')} /></Field>
         </div>
+        <Field label="Acknowledgement" hint="Optional · PDF or image from the GST portal">
+          <input type="file" accept=".pdf,.png,.jpg,.jpeg" className="block w-full text-13 file:mr-3 file:h-8 file:px-3 file:rounded-md file:border file:border-neutral-200 file:bg-white file:text-13"
+            onChange={(e) => setV((x) => ({ ...x, ack_file: e.target.files?.[0] ?? null }))} />
+        </Field>
         {kind === 'gstr1' ? (
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Taxable value (₹)" hint="Optional"><input inputMode="decimal" className={inputClass} value={v.taxable_value ?? ''} onChange={set('taxable_value')} /></Field>

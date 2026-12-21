@@ -2,7 +2,9 @@ import { Router } from 'express'
 import { defaultOwnerEmployeeId } from '../../platform/workstation/owner.js'
 import { notifyTasksToAssign, raiseServiceTask } from '../task/auto.js'
 import { CIN_RE, LLPIN_RE } from '../gst/validate.js'
-import { refreshClientGst } from '../gst/filing.js'
+import { ensurePeriodJobs, previousPeriod, refreshClientGst } from '../gst/filing.js'
+import { GSTIN_RE } from '../gst/validate.js'
+import { istToday } from '../../lib/dates.js'
 import { prisma, alive } from '../../lib/prisma.js'
 import { lockSequence, maxSuffix } from '../../lib/sequence.js'
 import { ApiError, handler, ok } from '../../lib/http.js'
@@ -765,22 +767,132 @@ clientsRouter.post('/:id/services', handler(async (req, res) => {
 
 // ── GST (§7.3) ────────────────────────────────────────────────────────────
 
+/** The client's GST registrations (branches), main first. */
+function gstBranches(clientId: string) {
+  return prisma.gstProfile.findMany({
+    where: { clientId, ...alive },
+    orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }],
+    select: { id: true, gstin: true, isMain: true, branchName: true, state: true, filingFrequency: true, active: true },
+  })
+}
+const branchToApi = (b: Awaited<ReturnType<typeof gstBranches>>[number]) => ({
+  id: b.id, gstin: b.gstin, is_main: b.isMain, branch_name: b.branchName, state: b.state,
+  filing_frequency: b.filingFrequency, active: b.active,
+})
+
+/**
+ * One GST registration of the client, with the list of all of them for the
+ * branch switch. `?gst_profile_id=` picks a branch; without it, the main one.
+ */
 clientsRouter.get('/:id/gst', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.gst.read', 'workstation.gst.manage')
   await assertCanSeeClient(session, scope, req.params.id)
 
-  const profile = await prisma.gstProfile.findFirst({
-    where: { clientId: req.params.id, ...alive },
-    include: { filings: { where: alive, orderBy: [{ period: 'desc' }, { returnType: 'asc' }] } },
-  })
-  if (!profile) {
+  const branches = await gstBranches(req.params.id)
+  const wanted = typeof req.query.gst_profile_id === 'string' ? req.query.gst_profile_id : null
+  const pick = branches.find((b) => b.id === wanted) ?? branches[0]
+  if (!pick) {
     // Not an error: plenty of clients are not GST-registered.
     ok(res, null)
     return
   }
+  const profile = await prisma.gstProfile.findUniqueOrThrow({
+    where: { id: pick.id },
+    include: { filings: { where: alive, orderBy: [{ period: 'desc' }, { returnType: 'asc' }] } },
+  })
   const m = await employeeMap([profile.assignedEmployeeId, ...profile.filings.map((f) => f.assignedEmployeeId)])
-  ok(res, gstProfileToApi(profile, m))
+  ok(res, { ...gstProfileToApi(profile, m), branches: branches.map(branchToApi) })
+}))
+
+const FREQUENCIES = ['monthly', 'quarterly'] as const
+
+/**
+ * POST /api/clients/:id/gst/branches — add another GST registration (branch)
+ * to a client that already has its main one. The branch gets its own rows on
+ * the GST Filing page from last month on.
+ */
+clientsRouter.post('/:id/gst/branches', handler(async (req, res) => {
+  const session = requireSession(req)
+  const scope = requireWorkstation(session, 'workstation.gst.manage')
+  await assertCanSeeClient(session, scope, req.params.id)
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const errors: Record<string, string> = {}
+  const gstin = typeof b.gstin === 'string' ? b.gstin.trim().toUpperCase() : ''
+  const branchName = typeof b.branch_name === 'string' ? b.branch_name.trim().slice(0, 80) : ''
+  const frequency = (b.filing_frequency ?? 'monthly') as string
+  if (!GSTIN_RE.test(gstin)) errors.gstin = 'A 15-character GSTIN, e.g. 29ABCDE1234F1Z5.'
+  if (!branchName) errors.branch_name = 'Required, e.g. Bengaluru branch.'
+  if (!FREQUENCIES.includes(frequency as never)) errors.filing_frequency = 'monthly or quarterly.'
+  if (Object.keys(errors).length) throw ApiError.badRequest('Check the branch details.', errors)
+
+  const branches = await gstBranches(req.params.id)
+  if (!branches.some((x) => x.isMain)) {
+    throw ApiError.badRequest('Set up the client\'s main GST registration first.', { gstin: 'This client has no main GSTIN yet.' })
+  }
+  if (branches.some((x) => x.gstin === gstin)) throw ApiError.conflict('duplicate_gstin', 'This client already has that GSTIN.')
+  const main = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: req.params.id, isMain: true, ...alive } })
+  const assignee = typeof b.assigned_employee_id === 'string' && b.assigned_employee_id ? b.assigned_employee_id : main.assignedEmployeeId
+  if (assignee && assignee !== main.assignedEmployeeId
+    && !(await prisma.employee.findFirst({ where: { id: assignee, deletedAt: null }, select: { id: true } }))) {
+    throw ApiError.badRequest('No such employee.', { assigned_employee_id: 'Unknown employee.' })
+  }
+  const created = await prisma.gstProfile.create({
+    data: {
+      clientId: req.params.id, gstin, isMain: false, branchName,
+      state: typeof b.state === 'string' && b.state.trim() ? b.state.trim().slice(0, 60) : null,
+      filingFrequency: frequency, registrationType: main.registrationType,
+      assignedEmployeeId: assignee, active: true,
+      createdBy: session.userId, updatedBy: session.userId,
+    },
+  })
+  await ensurePeriodJobs(prisma, created.id, previousPeriod(istToday()), session.userId)
+  await writeAudit({
+    actorUserId: session.userId, action: 'client.gst_branch.create',
+    entityType: 'GstProfile', entityId: created.id, after: created, req,
+  })
+  ok(res, branchToApi(created), 201)
+}))
+
+/** PATCH /api/clients/:id/gst/branches/:profileId — rename, frequency, assignee, or switch a branch off/on. */
+clientsRouter.patch('/:id/gst/branches/:profileId', handler(async (req, res) => {
+  const session = requireSession(req)
+  const scope = requireWorkstation(session, 'workstation.gst.manage')
+  await assertCanSeeClient(session, scope, req.params.id)
+  const before = await prisma.gstProfile.findFirst({ where: { id: req.params.profileId, clientId: req.params.id, ...alive } })
+  if (!before) throw ApiError.notFound('No such GST branch.')
+  const b = (req.body ?? {}) as Record<string, unknown>
+  const data: Record<string, unknown> = { updatedBy: session.userId }
+  const errors: Record<string, string> = {}
+  if (b.branch_name !== undefined) {
+    const v = typeof b.branch_name === 'string' ? b.branch_name.trim().slice(0, 80) : ''
+    if (!v && !before.isMain) errors.branch_name = 'Required.'
+    else data.branchName = v || null
+  }
+  if (b.state !== undefined) data.state = typeof b.state === 'string' && b.state.trim() ? b.state.trim().slice(0, 60) : null
+  if (b.filing_frequency !== undefined) {
+    if (!FREQUENCIES.includes(b.filing_frequency as never)) errors.filing_frequency = 'monthly or quarterly.'
+    else data.filingFrequency = b.filing_frequency
+  }
+  if (b.assigned_employee_id !== undefined) {
+    const v = b.assigned_employee_id
+    if (v === null || v === '') data.assignedEmployeeId = null
+    else if (typeof v !== 'string' || !(await prisma.employee.findFirst({ where: { id: v, deletedAt: null }, select: { id: true } }))) errors.assigned_employee_id = 'Unknown employee.'
+    else data.assignedEmployeeId = v
+  }
+  if (b.active !== undefined) {
+    // The main registration follows the GST Filing service; only branches switch off here.
+    if (before.isMain) errors.active = 'The main GST registration follows the client\'s GST Filing service.'
+    else data.active = !!b.active
+  }
+  if (Object.keys(errors).length) throw ApiError.badRequest('Check the branch details.', errors)
+  const after = await prisma.gstProfile.update({ where: { id: before.id }, data })
+  if (after.active && !before.active) await ensurePeriodJobs(prisma, after.id, previousPeriod(istToday()), session.userId)
+  await writeAudit({
+    actorUserId: session.userId, action: 'client.gst_branch.update',
+    entityType: 'GstProfile', entityId: after.id, before, after, req,
+  })
+  ok(res, branchToApi(after))
 }))
 
 clientsRouter.get('/:id/gst/filings', handler(async (req, res) => {
@@ -788,7 +900,10 @@ clientsRouter.get('/:id/gst/filings', handler(async (req, res) => {
   const scope = requireWorkstation(session, 'workstation.gst.read', 'workstation.gst.manage')
   await assertCanSeeClient(session, scope, req.params.id)
 
-  const profile = await prisma.gstProfile.findFirst({ where: { clientId: req.params.id, ...alive } })
+  const wanted = typeof req.query.gst_profile_id === 'string' ? req.query.gst_profile_id : null
+  const profile = await prisma.gstProfile.findFirst({
+    where: { clientId: req.params.id, ...alive, ...(wanted ? { id: wanted } : { isMain: true }) },
+  })
   if (!profile) { ok(res, { items: [], count: 0 }); return }
   const rows = await prisma.gstFiling.findMany({
     where: { gstProfileId: profile.id, ...alive },

@@ -19,7 +19,8 @@ import { INCLUDE as DOC_INCLUDE } from '../docs/service.js'
 import { aaStorage } from '../audit-automation/storage.js'
 import { bookkeepingImportStorage } from './bookkeepingImportStorage.js'
 import { convertWithLibreOffice, withTempDir } from '../tools/lib/exec.js'
-import { AA_FILE, has, readVersionBytes } from './client-folders.routes.js'
+import { AA_FILE, buildClientFolders, has, readVersionBytes } from './client-folders.routes.js'
+import { assertItemsOpen, folderStatuses } from './folder-access-gate.js'
 import { streamEInvoicePdf, streamEwayBillPdf, streamGstFilingPdf } from './record-pdf.js'
 
 /**
@@ -259,6 +260,9 @@ clientMergeRouter.post('/:id/document-folders/merge', handler(async (req, res) =
   const client = await prisma.client.findFirst({ where: { id: clientId, ...alive } })
   if (!client) throw ApiError.notFound('Client not found.')
 
+  if (await folderStatuses(session, clientId)) {
+    await assertItemsOpen(session, clientId, await buildClientFolders(session, client), parsed.data.items)
+  }
   const title = parsed.data.title || 'Combined documents'
   const { bytes, pageCount, skipped } = await mergeDocuments(
     session, parsed.data.items.map((it) => ({ clientId, ...it })), `${title} - ${client.companyName}`,

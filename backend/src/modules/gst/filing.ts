@@ -68,7 +68,7 @@ export async function syncGstEnrolment(
   for (const [clientId, s] of live) {
     const gstin = s.gstin?.trim().toUpperCase() || null
     if (!gstin) continue // Needs setup: listed on the board, never enrolled
-    const existing = await db.gstProfile.findUnique({ where: { clientId } })
+    const existing = await db.gstProfile.findFirst({ where: { clientId, isMain: true } })
     if (!existing) {
       await db.gstProfile.create({
         data: {
@@ -312,7 +312,7 @@ export async function refreshClientGst(
 ): Promise<void> {
   try {
     await syncGstEnrolment(db, { clientId, userId, frequency: opts.frequency })
-    const p = await db.gstProfile.findUnique({ where: { clientId } })
+    const p = await db.gstProfile.findFirst({ where: { clientId, isMain: true } })
     if (p?.active && !p.deletedAt) await ensurePeriodJobs(db, p.id, previousPeriod(istToday()), userId)
   } catch (e) {
     console.error('[gst-filing] refresh failed', clientId, e instanceof Error ? e.message : e)
@@ -400,7 +400,7 @@ export async function handOverGstRegistration(db: PrismaClient, p: {
   if (client.gstin?.trim().toUpperCase() !== p.gstin) {
     await db.client.update({ where: { id: p.clientId }, data: { gstin: p.gstin, updatedBy: p.userId } })
   }
-  const existing = await db.gstProfile.findUnique({ where: { clientId: p.clientId } })
+  const existing = await db.gstProfile.findFirst({ where: { clientId: p.clientId, isMain: true } })
   const profile = existing
     ? await db.gstProfile.update({
         where: { id: existing.id },

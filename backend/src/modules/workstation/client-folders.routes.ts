@@ -21,6 +21,7 @@ import { toNum } from '../../lib/money.js'
 import { CLIENT_VISIBLE_DOC } from '../../platform/workstation/clientVisibility.js'
 import { sniffDocument, sniffImage } from '../messages/attachments.js'
 import { scanUploads } from '../../platform/virusScan.js'
+import { assertFolderOpen, assertItemsOpen, folderStatuses } from './folder-access-gate.js'
 
 /**
  * CLIENT DOCUMENT FOLDERS — every document the firm holds for one client,
@@ -147,12 +148,19 @@ clientFoldersRouter.get('/:id/document-folders', handler(async (req, res) => {
 
   const client = await prisma.client.findFirst({ where: { id: clientId, ...alive }, select: { id: true, organisationId: true } })
   if (!client) throw ApiError.notFound('Client not found.')
-  const folders = await buildClientFolders(session, client)
+  const all = await buildClientFolders(session, client)
+  // Interns: every folder is locked (no items, no upload) until approved.
+  const statuses = await folderStatuses(session, clientId)
+  const folders = all.map((f) => {
+    const access = statuses ? statuses.get(f.key) ?? null : null
+    const locked = statuses ? access !== 'approved' : false
+    return { ...f, items: locked ? [] : f.items, locked, access }
+  })
 
   const canUpload = has(session, 'workstation.document.manage')
   const total = folders.reduce((n, f) => n + f.items.length, 0)
   ok(res, {
-    folders: folders.map((f) => ({ ...f, count: f.items.length, can_upload: canUpload })),
+    folders: folders.map((f) => ({ ...f, count: f.items.length, can_upload: canUpload && !f.locked })),
     total,
     generated_at: new Date().toISOString(),
   })
@@ -434,6 +442,11 @@ clientFoldersRouter.get('/:id/document-folders/open', handler(async (req, res) =
   await assertCanSeeClient(session, scope, clientId)
   const source = String(req.query.source ?? '')
   const ref = String(req.query.ref ?? '')
+  if (await folderStatuses(session, clientId)) {
+    const client = await prisma.client.findFirst({ where: { id: clientId, ...alive }, select: { id: true, organisationId: true } })
+    if (!client) throw ApiError.notFound('Client not found.')
+    await assertItemsOpen(session, clientId, await buildClientFolders(session, client), [{ source, ref }])
+  }
   const link = await folderItemLink(folderAccess(session), clientId, source, ref, session.userId)
   await writeAudit({
     actorUserId: session.userId, action: 'link.issue', entityType: 'Client', entityId: clientId,
@@ -551,6 +564,7 @@ clientFoldersRouter.post('/:id/document-folders/:folder/upload', (req, res, next
 
   // Resolve the folder to a document category.
   const folder = req.params.folder
+  await assertFolderOpen(session, clientId, folder)
   let categoryId: string
   if (folder.startsWith('uploads:')) {
     const cat = await ensureCategory(client.organisationId, folder.slice('uploads:'.length))

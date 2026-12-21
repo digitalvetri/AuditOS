@@ -56,7 +56,7 @@ const periodInclude = Prisma.validator<Prisma.GstCompliancePeriodInclude>()({
 })
 
 /** Scope as a GstCompliancePeriod `where` — the client lives two hops away. */
-async function periodScopeWhere(session: ReturnType<typeof requireSession>, scope: 'self' | 'department' | 'organisation') {
+export async function periodScopeWhere(session: ReturnType<typeof requireSession>, scope: 'self' | 'department' | 'organisation') {
   const ids = await assignedClientIds(session, scope)
   return ids === 'ALL' ? {} : { gstProfile: { clientId: { in: ids } } }
 }
@@ -83,7 +83,7 @@ gstRouter.get('/filing-board', handler(async (req, res) => {
   const periods = await prisma.gstCompliancePeriod.findMany({
     where: { ...alive, period, gstProfile: { ...clientWhere, deletedAt: null, active: true } },
     include: { gstProfile: { include: { client: { select: { id: true, companyName: true } } } }, filings: { where: alive } },
-    orderBy: { gstProfile: { client: { companyName: 'asc' } } },
+    orderBy: [{ gstProfile: { client: { companyName: 'asc' } } }, { gstProfile: { isMain: 'desc' } }, { gstProfile: { createdAt: 'asc' } }],
   })
   const emp = await employeeMap(periods.flatMap((p) => [p.assignedEmployeeId, p.gstProfile.assignedEmployeeId]))
   const DONE = ['filed', 'payment_pending', 'completed']
@@ -96,6 +96,7 @@ gstRouter.get('/filing-board', handler(async (req, res) => {
       arn: f.arn, filed_at: f.filedAt ? istDateOf(f.filedAt) : null,
       net_payable_paise: f.netPayable === null ? null : Number(f.netPayable),
       challan_ref: f.challanRef, payment_status: f.paymentStatus,
+      has_ack: !!f.ackDocumentId,
     }
   }
   const rows = periods.map((p) => {
@@ -105,6 +106,8 @@ gstRouter.get('/filing-board', handler(async (req, res) => {
       period_id: p.id, client_id: p.gstProfile.client.id, client_name: p.gstProfile.client.companyName,
       // The client's GST assignee (the Assign select); `assigned` is this period's preparer.
       gst_profile_id: p.gstProfile.id,
+      // Set on a client's other GST registrations (branches); null on the main one.
+      branch_name: p.gstProfile.isMain ? null : (p.gstProfile.branchName ?? p.gstProfile.state ?? 'Branch'),
       profile_assigned: pa ? { id: pa.id, name: pa.full_name } : null,
       gstin: p.gstProfile.gstin, frequency: p.periodType === 'quarterly' ? 'quarterly' as const : 'monthly' as const,
       assigned: a ? { id: a.id, name: a.full_name } : null,

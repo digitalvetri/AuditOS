@@ -289,7 +289,7 @@ const EMAIL_RE = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/
 export async function clientAddresses(prisma: PrismaClient, clientId: string): Promise<{ primary: string | null; all: Set<string> }> {
   const [client, profile, contacts] = await Promise.all([
     prisma.client.findFirst({ where: { id: clientId, deletedAt: null }, select: { email: true } }),
-    prisma.gstProfile.findFirst({ where: { clientId, deletedAt: null }, select: { contactEmail: true } }),
+    prisma.gstProfile.findFirst({ where: { clientId, isMain: true, deletedAt: null }, select: { contactEmail: true } }),
     prisma.clientContact.findMany({ where: { clientId, deletedAt: null, email: { not: null } }, select: { email: true } }),
   ])
   const all = new Set<string>()

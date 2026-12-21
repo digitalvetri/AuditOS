@@ -69,7 +69,7 @@ describe('computeUpcoming — default window (what the scheduler sees)', () => {
 
   it('flags last month’s returns as overdue once their due date has passed', async () => {
     // GSTR-2B is reminded only while a 2B record tracks it (GST Filing never does).
-    const profile = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: monthlyClientId } })
+    const profile = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: monthlyClientId, isMain: true } })
     const cp = await prisma.gstCompliancePeriod.create({ data: { gstProfileId: profile.id, financialYear: '2026-27', period: '2026-09' } })
     await prisma.gstR2BRecord.create({ data: { compliancePeriodId: cp.id, status: 'available' } })
     try {
@@ -137,7 +137,7 @@ describe('sendGstReminders — scheduler tick', () => {
     const role = await prisma.role.upsert({ where: { code: 'gst-rem-test' }, update: {}, create: { id: uid('role'), code: 'gst-rem-test', name: 'gst-rem-test' } })
     const user = await prisma.user.create({ data: { id: uid('u'), organisationId: org.id, email: `${uid('e')}@x.local`, passwordHash: 'x', roleId: role.id, employeeId: emp.id } })
     const clientId = await makeClient(org.id, 'monthly')
-    await prisma.gstProfile.update({ where: { clientId }, data: { assignedEmployeeId: emp.id } })
+    await prisma.gstProfile.updateMany({ where: { clientId }, data: { assignedEmployeeId: emp.id } })
 
     const ours = () => prisma.notification.findMany({
       where: { userId: user.id, entityType: 'gst_reminder', entityId: { contains: `:${clientId}:` } },

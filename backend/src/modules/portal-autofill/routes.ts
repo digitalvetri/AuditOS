@@ -52,7 +52,7 @@ async function credentialFor(entry: PortalConfig, clientId: string): Promise<{ u
   if (entry.slug === 'gst') {
     // The GST module's saved portal access first; else the login saved with
     // the GST registration (Registration → GST → Already registered).
-    const profile = await prisma.gstProfile.findFirst({ where: { clientId, deletedAt: null }, select: { id: true } })
+    const profile = await prisma.gstProfile.findFirst({ where: { clientId, isMain: true, deletedAt: null }, select: { id: true } })
     const row = profile ? await prisma.gstPortalAccess.findFirst({ where: { gstProfileId: profile.id, deletedAt: null } }) : null
     if (row?.portalUsername) return { username: row.portalUsername, password: decryptPortalSecret(row.portalPasswordCiphertext, 'portal_password') }
   }
