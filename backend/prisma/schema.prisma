@@ -1146,6 +1146,17 @@ model Notification {
 /// A browser's Web Push endpoint (§8.9). One row per browser install; the
 /// endpoint is unique, so re-subscribing on a shared machine moves it to the
 /// user now signed in, and logout deletes it.
+/// A single signed-out login (the token's `sid`). Logout revokes only that
+/// device's session; rows past the token's expiry are pruned on later logouts.
+model RevokedSession {
+  sid       String   @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
 model PushSubscription {
   id        String  @id @default(uuid())
   userId    String

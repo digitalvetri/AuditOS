@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Server } from 'node:http'
 import { createApp } from '../../app.js'
-import { hashPassword, lockDurationMs, signToken } from '../../platform/auth.js'
+import jwt from 'jsonwebtoken'
+import { env } from '../../lib/env.js'
+import { hashPassword, lockDurationMs, RENEW_AFTER_SECONDS, signToken } from '../../platform/auth.js'
 import { verifyAuditChain, writeAudit } from '../../platform/audit.js'
 import { prisma, uid } from '../../__tests__/helpers.js'
 import { MATRIX, type PermissionCode } from '../../platform/rbac/matrix.js'
@@ -151,6 +153,37 @@ describe('logout ends the session server-side', () => {
     expect((await api('/api/auth/me', { cookie: login.cookie! })).status).toBe(200)
     expect((await api('/api/auth/logout', { method: 'POST', cookie: login.cookie! })).status).toBe(204)
     expect((await api('/api/auth/me', { cookie: login.cookie! })).status).toBe(401)
+  })
+
+  it('signing out (or the idle timer) on one device leaves the other devices signed in', async () => {
+    const u = await makeUser(roles.employee)
+    const pc = await api('/api/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })
+    const phone = await api('/api/auth/login', { method: 'POST', body: { email: u.email, password: u.password } })
+    expect(pc.status).toBe(200)
+    expect(phone.status).toBe(200)
+    expect((await api('/api/auth/logout', { method: 'POST', cookie: phone.cookie! })).status).toBe(204)
+    expect((await api('/api/auth/me', { cookie: phone.cookie! })).status).toBe(401)
+    expect((await api('/api/auth/me', { cookie: pc.cookie! })).status).toBe(200)
+  })
+
+  it('a session in use is renewed, keeping the same login, so the 8-hour limit counts from the last request', async () => {
+    const u = await makeUser(roles.employee)
+    const sid = 'sid-' + uid()
+    const old = jwt.sign(
+      { sub: u.id, v: 0, sid, iat: Math.floor(Date.now() / 1000) - RENEW_AFTER_SECONDS - 5 },
+      env.jwtSecret, { expiresIn: env.sessionTtlSeconds },
+    )
+    const r = await api('/api/auth/me', { cookie: `ao_access=${old}` })
+    expect(r.status).toBe(200)
+    expect(r.cookie).toBeTruthy()
+    const renewed = jwt.verify(r.cookie!.split('=')[1], env.jwtSecret) as jwt.JwtPayload
+    expect(renewed.sid).toBe(sid)
+    expect(renewed.exp!).toBeGreaterThan((jwt.decode(old) as jwt.JwtPayload).exp!)
+    // A fresh cookie is not re-issued on every request.
+    expect((await api('/api/auth/me', { cookie: r.cookie! })).cookie).toBeNull()
+    // Signing out ends the renewed cookie and the old one alike.
+    expect((await api('/api/auth/logout', { method: 'POST', cookie: r.cookie! })).status).toBe(204)
+    expect((await api('/api/auth/me', { cookie: `ao_access=${old}` })).status).toBe(401)
   })
 })
 

@@ -18,8 +18,8 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
       <div className="min-h-screen grid place-items-center bg-canvas p-6">
         <div className="max-w-[380px] text-center" data-testid="offline-screen">
           <div className="mx-auto h-14 w-14 rounded-[16px] grid place-items-center bg-coral/15 text-coral mb-4"><WifiOff size={24} /></div>
-          <h1 className="text-[22px] font-extrabold text-ink">You’re offline</h1>
-          <p className="text-13 text-inkMuted mt-2">AuditOS can’t reach the server right now. Your data is safe — we’ll reconnect automatically as soon as the connection is back.</p>
+          <h1 className="text-[22px] font-extrabold text-ink">Can’t reach the server</h1>
+          <p className="text-13 text-inkMuted mt-2">You are still signed in. Your data is safe — we’ll reconnect automatically as soon as the connection is back.</p>
           <button type="button" onClick={retry} className="mt-5 h-10 px-5 rounded-[12px] bg-primary text-white text-13 font-semibold">Try again</button>
         </div>
       </div>

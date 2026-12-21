@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma.js'
 import { rateLimit } from '../lib/rateLimit.js'
 import {
   attemptLogin, authenticate, hashPasswordAsync, optionalSession, passwordMatchesAsync, requireSession, sessionCookie, signToken,
+  tokenPayload,
 } from '../platform/auth.js'
 import { writeAudit } from '../platform/audit.js'
 import { passwordProblem } from '../platform/password.js'
@@ -15,7 +16,7 @@ import type { Scope } from '../platform/rbac/matrix.js'
 /**
  * AUTH (§9)
  *   POST /api/auth/login   { email, password } → { user, role, employee }
- *   POST /api/auth/logout  204
+ *   POST /api/auth/logout  204 (ends this device's session only)
  *   GET  /api/auth/me      current session (401 when signed out)
  *   GET  /api/auth/session current session or null (always 200 — the app's boot check)
  *   POST /api/auth/change-password  { current_password, new_password }
@@ -112,10 +113,21 @@ authRouter.post('/logout', authenticate, handler(async (req, res) => {
   if (pushEndpoint) {
     await prisma.pushSubscription.deleteMany({ where: { endpoint: pushEndpoint, userId: session.userId } })
   }
-  // End the session server-side, not just in this browser: a copied cookie
-  // or JWT stops working the moment the user signs out. (Sessions carry no
-  // per-device id, so this signs the user out on every device.)
-  await prisma.user.update({ where: { id: session.userId }, data: { sessionVersion: { increment: 1 } } })
+  // End this login server-side, not just in this browser: a copied cookie or
+  // JWT stops working the moment the user signs out. Only this device's
+  // session ends — an idle phone or forgotten tab timing out must not sign
+  // the user out of the PC they are working on.
+  const payload = tokenPayload(req)
+  if (payload && typeof payload.sid === 'string') {
+    const expiresAt = new Date((typeof payload.exp === 'number' ? payload.exp : Date.now() / 1000 + env.sessionTtlSeconds) * 1000)
+    await prisma.revokedSession.upsert({
+      where: { sid: payload.sid }, create: { sid: payload.sid, userId: session.userId, expiresAt }, update: {},
+    })
+    await prisma.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date() } } })
+  } else {
+    // A token from before per-device sessions: the old way, every device.
+    await prisma.user.update({ where: { id: session.userId }, data: { sessionVersion: { increment: 1 } } })
+  }
   res.clearCookie(env.cookieName, { path: '/' })
   await writeAudit({
     actorUserId: session.userId, action: 'auth.logout', entityType: 'User', entityId: session.userId, req,

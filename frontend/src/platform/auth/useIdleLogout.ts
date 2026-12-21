@@ -50,6 +50,14 @@ export function useIdleLogout(opts: {
 
     const check = (): boolean => {
       if (fired) return true;
+      // Reading or scrolling inside an embedded document (PDF preview,
+      // portal frame) sends no events to this window; focus sitting in a
+      // frame of a visible, focused page is someone using it.
+      if (document.visibilityState === 'visible' && document.hasFocus()
+        && document.activeElement instanceof HTMLIFrameElement
+        && Date.now() - lastActivity() < IDLE_LIMIT_MS) {
+        markActive();
+      }
       const idle = Date.now() - lastActivity();
       if (idle >= IDLE_LIMIT_MS) {
         fired = true;
@@ -80,13 +88,15 @@ export function useIdleLogout(opts: {
       if (document.visibilityState === 'visible') onActivity();
     };
 
-    const events: (keyof WindowEventMap)[] = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'wheel'];
-    for (const e of events) window.addEventListener(e, onActivity, { passive: true });
+    // `scroll` and `input` in capture phase: dragging a scrollbar or typing
+    // into an inner scroll area / IME field fires none of the others.
+    const events: (keyof WindowEventMap)[] = ['mousemove', 'mousedown', 'pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll', 'input', 'focus'];
+    for (const e of events) window.addEventListener(e, onActivity, { passive: true, capture: true });
     document.addEventListener('visibilitychange', onVisibility);
     const timer = window.setInterval(check, CHECK_EVERY_MS);
 
     return () => {
-      for (const e of events) window.removeEventListener(e, onActivity);
+      for (const e of events) window.removeEventListener(e, onActivity, { capture: true });
       document.removeEventListener('visibilitychange', onVisibility);
       window.clearInterval(timer);
     };

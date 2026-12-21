@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express'
 import bcrypt from 'bcryptjs'
+import { randomUUID } from 'node:crypto'
 import jwt from 'jsonwebtoken'
 import { env } from '../lib/env.js'
 import { ApiError } from '../lib/http.js'
@@ -45,9 +46,47 @@ declare global {
   }
 }
 
-/** `v` is the user's sessionVersion; bumping it ends every older session. */
-export function signToken(userId: string, version = 0): string {
-  return jwt.sign({ sub: userId, v: version }, env.jwtSecret, { expiresIn: env.sessionTtlSeconds })
+/**
+ * `v` is the user's sessionVersion; bumping it ends every older session
+ * (password change, admin reset). `sid` names this one login, so a logout
+ * can end it alone and leave the user's other devices signed in.
+ */
+export function signToken(userId: string, version = 0, sid: string = randomUUID()): string {
+  return jwt.sign({ sub: userId, v: version, sid }, env.jwtSecret, { expiresIn: env.sessionTtlSeconds })
+}
+
+/**
+ * Sliding session: a cookie in use is re-issued (same login, same `sid`) once
+ * it is this old, so the server's limit counts from the last request, not
+ * from sign-in. Someone working all day is never cut off mid-task; the
+ * 30-minute idle sign-out in the browser still ends unattended sessions.
+ */
+export const RENEW_AFTER_SECONDS = 10 * 60
+
+function renewCookie(req: Request, res: Response, payload: jwt.JwtPayload, version: number): void {
+  // Only cookie sessions: a Bearer token's holder manages its own token.
+  if (req.headers.authorization?.startsWith('Bearer ')) return
+  if (typeof payload.sid !== 'string' || typeof payload.iat !== 'number') return
+  if (Date.now() / 1000 - payload.iat < RENEW_AFTER_SECONDS) return
+  const [name, value, options] = sessionCookie(signToken(String(payload.sub), version, payload.sid))
+  res.cookie(name, value, options)
+}
+
+/** Has this login (the token's `sid`) been signed out? */
+async function isRevoked(payload: jwt.JwtPayload): Promise<boolean> {
+  if (typeof payload.sid !== 'string') return false
+  return (await prisma.revokedSession.count({ where: { sid: payload.sid } })) > 0
+}
+
+/** The verified payload of the token this request carries, or null. */
+export function tokenPayload(req: Request): jwt.JwtPayload | null {
+  const token = tokenFrom(req)
+  if (!token) return null
+  try {
+    return jwt.verify(token, env.jwtSecret) as jwt.JwtPayload
+  } catch {
+    return null
+  }
 }
 
 export function sessionCookie(token: string): [string, string, Record<string, unknown>] {
@@ -238,7 +277,11 @@ export async function optionalSession(req: Request): Promise<Session | null> {
   if (!token) return null
   try {
     const payload = jwt.verify(token, env.jwtSecret) as jwt.JwtPayload
-    return await loadSession(String(payload.sub), typeof payload.v === 'number' ? payload.v : 0)
+    const [session, revoked] = await Promise.all([
+      loadSession(String(payload.sub), typeof payload.v === 'number' ? payload.v : 0),
+      isRevoked(payload),
+    ])
+    return revoked ? null : session
   } catch {
     return null
   }
@@ -247,7 +290,7 @@ export async function optionalSession(req: Request): Promise<Session | null> {
 /** The only API calls allowed while an Admin-issued password is still in use. */
 const PASSWORD_CHANGE_PATHS = new Set(['/api/auth/me', '/api/auth/logout', '/api/auth/change-password'])
 
-export async function authenticate(req: Request, _res: Response, next: NextFunction) {
+export async function authenticate(req: Request, res: Response, next: NextFunction) {
   try {
     const token = tokenFrom(req)
     if (!token) throw ApiError.unauthorized()
@@ -258,12 +301,14 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
       throw ApiError.unauthorized('Your session has expired. Sign in again.')
     }
     const version = typeof payload.v === 'number' ? payload.v : 0
-    const session = await loadSession(String(payload.sub), version)
-    if (!session) throw ApiError.unauthorized('Your session has ended. Sign in again.')
+    const [session, revoked] = await Promise.all([loadSession(String(payload.sub), version), isRevoked(payload)])
+    if (!session || revoked) throw ApiError.unauthorized('Your session has ended. Sign in again.')
     if (session.mustChangePassword && !PASSWORD_CHANGE_PATHS.has(req.originalUrl.split('?')[0])) {
       throw new ApiError(403, 'password_change_required', 'Set a new password to continue.')
     }
     req.session = session
+    // Not on logout: that response clears the cookie.
+    if (req.originalUrl.split('?')[0] !== '/api/auth/logout') renewCookie(req, res, payload, version)
     next()
   } catch (err) {
     next(err)
