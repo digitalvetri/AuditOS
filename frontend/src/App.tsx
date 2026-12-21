@@ -24,6 +24,7 @@ const WorkstationCalendarPage = lazy(() => import('@/pages/workstation/Calendar'
 const WorkstationDocumentsPage = lazy(() => import('@/pages/workstation/Documents').then((m) => ({ default: m.DocumentsPage })));
 const TaskListPage = lazy(() => import('@/pages/workstation/tasks/TaskList').then((m) => ({ default: m.TaskListPage })));
 const TaskDetailPage = lazy(() => import('@/pages/workstation/tasks/TaskDetail').then((m) => ({ default: m.TaskDetailPage })));
+const DailyReportPage = lazy(() => import('@/pages/workstation/tasks/DailyReport').then((m) => ({ default: m.DailyReportPage })));
 const TaskReportsPage = lazy(() => import('@/pages/workstation/tasks/TaskReports').then((m) => ({ default: m.TaskReportsPage })));
 const QuotationListPage = lazy(() => import('@/pages/workstation/quotations/QuotationList').then((m) => ({ default: m.QuotationListPage })));
 const InvoiceListPage = lazy(() => import('@/pages/workstation/invoices/InvoiceList').then((m) => ({ default: m.InvoiceListPage })));
@@ -230,6 +231,17 @@ export default function App() {
                 declared OUTSIDE the AppShell route below so the sidebar,
                 top bar and mobile bottom nav are never rendered around it.
                 Still behind ProtectedRoute — only the chrome is dropped. */}
+            {/* Daily work report on its own (the link sent to Admins). */}
+            <Route
+              path="/daily-report"
+              element={
+                <ProtectedRoute>
+                  <div className="min-h-screen bg-neutral-50 px-4 py-6 md:px-8">
+                    <DailyReportPage standalone />
+                  </div>
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/workstation/doc/:id/preview"
               element={
@@ -490,6 +502,7 @@ export default function App() {
               <Route path="workstation/audits/:id" element={<Lazy><AuditFilePage /></Lazy>} />
               <Route path="workstation/tasks" element={<TaskListPage />} />
               <Route path="workstation/tasks/reports" element={<TaskReportsPage />} />
+              <Route path="workstation/tasks/daily-report" element={<DailyReportPage />} />
               <Route path="workstation/tasks/:taskId" element={<TaskDetailPage />} />
               <Route path="tools" element={<ToolsPage />} />
               <Route path="tools/documents" element={<ToolDocumentsPage />} />

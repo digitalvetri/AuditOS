@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma, alive } from '../../lib/prisma.js'
 import { istToday } from '../../lib/dates.js'
 import type { Session } from '../../platform/auth.js'
@@ -10,9 +11,10 @@ import { normaliseStatus } from './engine.js'
  * period/dimension reports.
  *
  * Every figure is a database aggregate over Task and TaskTimeSession inside
- * the caller's scope. Nothing is counted in the browser, and a task that is
- * still running contributes its banked minutes only — the live tick belongs
- * to the UI, never to a report.
+ * the caller's scope. Nothing is counted in the browser. With a period, a
+ * task counts when it was worked, created or completed in it, and only the
+ * minutes worked inside the period are added (a running session up to now).
+ * With no period ("All time"), each task's banked total is used.
  */
 
 export interface ReportFilters {
@@ -45,15 +47,69 @@ async function baseWhere(session: Session, scope: Scope, f: ReportFilters) {
     ...(f.clientId ? { clientId: f.clientId } : {}),
     ...(f.clientServiceId ? { clientServiceId: f.clientServiceId } : {}),
     ...(f.status && f.status !== 'all' ? { status: { in: STORED[f.status as keyof typeof STORED] ?? [f.status] } } : {}),
-    ...(f.from || f.to
-      ? {
-          createdAt: {
-            ...(f.from ? { gte: new Date(`${f.from}T00:00:00Z`) } : {}),
-            ...(f.to ? { lte: new Date(`${f.to}T23:59:59Z`) } : {}),
-          },
-        }
-      : {}),
+    ...activeIn(f),
   }
+}
+
+/** IST bounds of the period; open ends where none was given. */
+function periodBounds(f: ReportFilters) {
+  return {
+    start: f.from ? new Date(`${f.from}T00:00:00+05:30`) : null,
+    end: f.to ? new Date(new Date(`${f.to}T00:00:00+05:30`).getTime() + 86_400_000) : null,
+  }
+}
+
+/**
+ * A task belongs to a period when it was WORKED in it (a session overlaps
+ * it), created in it, or completed in it — not only when it was created
+ * then, so work this month on an older task is counted this month.
+ */
+function activeIn(f: ReportFilters): Prisma.TaskWhereInput {
+  const { start, end } = periodBounds(f)
+  if (!start && !end) return {}
+  const range = { ...(start ? { gte: start } : {}), ...(end ? { lt: end } : {}) }
+  return {
+    OR: [
+      { createdAt: range },
+      { completedAt: range },
+      {
+        sessions: {
+          some: {
+            ...(end ? { startedAt: { lt: end } } : {}),
+            ...(start ? { OR: [{ endedAt: null }, { endedAt: { gt: start } }] } : {}),
+          },
+        },
+      },
+    ],
+  }
+}
+
+/**
+ * Minutes worked on each task INSIDE the period, from the sessions, clipped
+ * to its edges. A session still open counts up to now. With no period, the
+ * task's banked total is used instead (the caller passes it).
+ */
+async function minutesInPeriod(taskIds: string[], f: ReportFilters, now = new Date()): Promise<Map<string, number> | null> {
+  const { start, end } = periodBounds(f)
+  if (!start && !end) return null
+  const out = new Map<string, number>()
+  if (!taskIds.length) return out
+  const sessions = await prisma.taskTimeSession.findMany({
+    where: {
+      taskId: { in: taskIds },
+      ...(end ? { startedAt: { lt: end } } : {}),
+      ...(start ? { OR: [{ endedAt: null }, { endedAt: { gt: start } }] } : {}),
+    },
+    select: { taskId: true, startedAt: true, endedAt: true },
+  })
+  const lo = start?.getTime() ?? -Infinity
+  const hi = Math.min(end?.getTime() ?? Infinity, now.getTime())
+  for (const x of sessions) {
+    const ms = Math.min(hi, (x.endedAt ?? now).getTime()) - Math.max(lo, x.startedAt.getTime())
+    if (ms > 0) out.set(x.taskId, (out.get(x.taskId) ?? 0) + ms / 60_000)
+  }
+  for (const [k, v] of out) out.set(k, Math.round(v))
+  return out
 }
 
 export const TaskReports = {
@@ -118,12 +174,10 @@ export const TaskReports = {
     const where = await baseWhere(session, scope, f)
     const today = istToday()
 
-    const [grouped, overdueRows, employees] = await Promise.all([
-      prisma.task.groupBy({
-        by: ['assignedEmployeeId', 'status'],
+    const [tasks, overdueRows, employees] = await Promise.all([
+      prisma.task.findMany({
         where,
-        _count: { _all: true },
-        _sum: { actualMinutes: true, estimatedMinutes: true },
+        select: { id: true, assignedEmployeeId: true, status: true, actualMinutes: true, estimatedMinutes: true },
       }),
       prisma.task.groupBy({
         by: ['assignedEmployeeId'],
@@ -144,7 +198,8 @@ export const TaskReports = {
       overdue: number; work_minutes: number; estimated_minutes: number
     }>()
 
-    for (const row of grouped) {
+    const inPeriod = await minutesInPeriod(tasks.map((t) => t.id), f)
+    for (const row of tasks) {
       const id = row.assignedEmployeeId
       // Unassigned tasks belong to nobody's row (the Task module lists them).
       if (!id) continue
@@ -161,10 +216,10 @@ export const TaskReports = {
       }
       const r = acc.get(id)!
       const bucket = normaliseStatus(row.status)
-      r.total += row._count._all
-      r[bucket] += row._count._all
-      r.work_minutes += row._sum.actualMinutes ?? 0
-      r.estimated_minutes += row._sum.estimatedMinutes ?? 0
+      r.total += 1
+      r[bucket] += 1
+      r.work_minutes += inPeriod ? inPeriod.get(row.id) ?? 0 : row.actualMinutes
+      r.estimated_minutes += row.estimatedMinutes ?? 0
     }
 
     return Array.from(acc.values())
@@ -180,13 +235,12 @@ export const TaskReports = {
   async byDimension(session: Session, scope: Scope, dimension: 'client' | 'project', f: ReportFilters = {}) {
     const where = await baseWhere(session, scope, f)
     const key = dimension === 'client' ? 'clientId' : 'clientServiceId'
-    const grouped = await prisma.task.groupBy({
-      by: [key as 'clientId' | 'clientServiceId', 'status'],
+    const grouped = await prisma.task.findMany({
       where,
-      _count: { _all: true },
-      _sum: { actualMinutes: true, estimatedMinutes: true },
+      select: { id: true, clientId: true, clientServiceId: true, status: true, actualMinutes: true, estimatedMinutes: true },
     })
-    const ids = Array.from(new Set(grouped.map((g) => (g as Record<string, unknown>)[key] as string | null).filter((x): x is string => Boolean(x))))
+    const inPeriod = await minutesInPeriod(grouped.map((t) => t.id), f)
+    const ids = Array.from(new Set(grouped.map((g) => g[key]).filter((x): x is string => Boolean(x))))
     const labels = new Map<string, string>()
     if (dimension === 'client' && ids.length) {
       const rows = await prisma.client.findMany({ where: { id: { in: ids } }, select: { id: true, companyName: true } })
@@ -201,14 +255,14 @@ export const TaskReports = {
 
     const acc = new Map<string, { id: string | null; label: string; total: number; completed: number; work_minutes: number; estimated_minutes: number }>()
     for (const g of grouped) {
-      const id = ((g as Record<string, unknown>)[key] as string | null) ?? null
+      const id = g[key] ?? null
       const k = id ?? '__none__'
       if (!acc.has(k)) acc.set(k, { id, label: id ? labels.get(id) ?? 'Unknown' : 'Unassigned', total: 0, completed: 0, work_minutes: 0, estimated_minutes: 0 })
       const r = acc.get(k)!
-      r.total += g._count._all
-      if (normaliseStatus(g.status) === 'completed') r.completed += g._count._all
-      r.work_minutes += g._sum.actualMinutes ?? 0
-      r.estimated_minutes += g._sum.estimatedMinutes ?? 0
+      r.total += 1
+      if (normaliseStatus(g.status) === 'completed') r.completed += 1
+      r.work_minutes += inPeriod ? inPeriod.get(g.id) ?? 0 : g.actualMinutes
+      r.estimated_minutes += g.estimatedMinutes ?? 0
     }
     return Array.from(acc.values()).sort((a, b) => b.work_minutes - a.work_minutes)
   },
@@ -218,9 +272,14 @@ export const TaskReports = {
    * it is deliberately not framed as a performance score.
    */
   async estimatedVsActual(session: Session, scope: Scope, f: ReportFilters = {}) {
-    const where = await baseWhere(session, scope, f)
+    // Tasks COMPLETED in the period, with their whole tracked time.
+    const where = await baseWhere(session, scope, { ...f, from: undefined, to: undefined })
+    const { start, end } = periodBounds(f)
     const rows = await prisma.task.findMany({
-      where: { ...where, status: { in: STORED.completed }, estimatedMinutes: { not: null } },
+      where: {
+        ...where, status: { in: STORED.completed }, estimatedMinutes: { not: null },
+        ...(start || end ? { completedAt: { ...(start ? { gte: start } : {}), ...(end ? { lt: end } : {}) } } : {}),
+      },
       select: {
         id: true, title: true, estimatedMinutes: true, actualMinutes: true, completedAt: true, priority: true,
         assignedEmployee: { select: { id: true, fullName: true } },
@@ -259,12 +318,13 @@ export const TaskReports = {
    */
   async timesheet(session: Session, scope: Scope, f: ReportFilters = {}) {
     const scopeWhere = await taskScopeWhere(session, scope)
+    const { start, end } = periodBounds(f)
     const sessions = await prisma.taskTimeSession.findMany({
       where: {
         endedAt: { not: null },
         ...(f.employeeId ? { employeeId: f.employeeId } : {}),
-        ...(f.from ? { startedAt: { gte: new Date(`${f.from}T00:00:00Z`) } } : {}),
-        ...(f.to ? { endedAt: { lte: new Date(`${f.to}T23:59:59Z`) } } : {}),
+        ...(end ? { startedAt: { lt: end } } : {}),
+        ...(start ? { endedAt: { gt: start } } : {}),
         task: { ...alive, ...scopeWhere },
       },
       select: {
@@ -276,16 +336,28 @@ export const TaskReports = {
       take: 5000,
     })
     const byDay = new Map<string, { date: string; minutes: number; sessions: number; employees: Set<string> }>()
+    // Split each session across the IST days it ran on, inside the period.
+    const IST = 330 * 60_000
+    const lo = start?.getTime() ?? -Infinity
+    const hi = end?.getTime() ?? Infinity
     for (const s of sessions) {
-      const day = s.startedAt.toISOString().slice(0, 10)
-      if (!byDay.has(day)) byDay.set(day, { date: day, minutes: 0, sessions: 0, employees: new Set() })
-      const d = byDay.get(day)!
-      d.minutes += s.durationMinutes ?? Math.round((s.endedAt!.getTime() - s.startedAt.getTime()) / 60_000)
-      d.sessions += 1
-      d.employees.add(s.employeeId)
+      let a = Math.max(s.startedAt.getTime(), lo)
+      const b = Math.min(s.endedAt!.getTime(), hi)
+      while (a < b) {
+        const dayStart = Math.floor((a + IST) / 86_400_000) * 86_400_000 - IST
+        const stop = Math.min(b, dayStart + 86_400_000)
+        const day = new Date(dayStart + IST).toISOString().slice(0, 10)
+        if (!byDay.has(day)) byDay.set(day, { date: day, minutes: 0, sessions: 0, employees: new Set() })
+        const d = byDay.get(day)!
+        d.minutes += (stop - a) / 60_000
+        d.sessions += 1
+        d.employees.add(s.employeeId)
+        a = stop
+      }
     }
+    for (const d of byDay.values()) d.minutes = Math.round(d.minutes)
     return {
-      days: Array.from(byDay.values()).map((d) => ({ date: d.date, minutes: d.minutes, sessions: d.sessions, employees: d.employees.size })),
+      days: Array.from(byDay.values()).sort((x, y) => x.date.localeCompare(y.date)).map((d) => ({ date: d.date, minutes: d.minutes, sessions: d.sessions, employees: d.employees.size })),
       total_minutes: Array.from(byDay.values()).reduce((s, d) => s + d.minutes, 0),
     }
   },

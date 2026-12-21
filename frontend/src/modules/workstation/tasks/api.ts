@@ -104,6 +104,23 @@ export interface EmployeeWorkRow {
   average_task_minutes: number; variance_minutes: number | null;
 }
 
+/** Tasks → Daily report (backend task/daily-report.ts). */
+export interface DailyTask {
+  task_id: string; title: string; client: string | null; service: string | null; status: string;
+  work_minutes: number; break_minutes: number; pause_minutes: number;
+  sessions: { started_at: string; ended_at: string | null; minutes: number; closed_by: string | null }[];
+  running: boolean; running_since: string | null; left_running: boolean; completed_today: boolean;
+  estimated_minutes: number | null; total_minutes: number;
+}
+export interface DailyEmployee {
+  employee_id: string; name: string; code: string; role: string | null;
+  check_in: string | null; check_out: string | null; present_minutes: number | null;
+  work_minutes: number; break_minutes: number; pause_minutes: number;
+  tasks_worked: number; tasks_completed: number; working_on: string | null; timer_warning: boolean;
+  tasks: DailyTask[];
+}
+export interface DailyReport { date: string; generated_at: string; employees: DailyEmployee[] }
+
 export interface DimensionRow {
   id: string | null; label: string; total: number; completed: number;
   work_minutes: number; estimated_minutes: number;
@@ -178,6 +195,7 @@ export const tasksApi = {
 
   dashboard: (f: { from?: string; to?: string; employee_id?: string } = {}) =>
     api.get<TaskDashboard>(`/api/tasks/reports/dashboard${qs(f)}`),
+  daily: (date: string) => api.get<DailyReport>(`/api/tasks/reports/daily${qs({ date })}`),
   byEmployee: (f: { from?: string; to?: string } = {}) =>
     api.get<{ items: EmployeeWorkRow[] }>(`/api/tasks/reports/by-employee${qs(f)}`),
   byClient: (f: { from?: string; to?: string } = {}) =>

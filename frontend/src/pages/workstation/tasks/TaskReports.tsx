@@ -39,6 +39,11 @@ export function TaskReportsPage() {
       <PageHeader
         title="Task reports"
         subtitle="Work time as recorded by the server, grouped the way you need to read it."
+        action={
+          <Link to="/workstation/tasks/daily-report" className="h-8 px-3 inline-flex items-center text-13 rounded border border-neutral-300 bg-white hover:bg-neutral-50">
+            Daily work report
+          </Link>
+        }
       />
 
       <FilterBar>
