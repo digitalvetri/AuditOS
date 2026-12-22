@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { istToday } from '../../../lib/dates.js'
 import { generateItems } from '../service.js'
 import { migrateInc20aFromPartnership } from '../../../../prisma/seed-compliance.js'
@@ -177,6 +177,11 @@ describe('compliance calendar API', () => {
   })
 
   it('merges GST and TDS due items read-only', async () => {
+    // The window below is fixed (Sep–Nov 2026), and a GST return more than
+    // 31 days overdue with no case is not shown — so pin "today" inside it,
+    // or the test changes answer as the calendar moves on.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-10T06:00:00Z') })
+    try {
     const o = await org()
     const md = await login(o, 'md')
     const emp = await employee(o, 'Gst')
@@ -199,6 +204,9 @@ describe('compliance calendar API', () => {
     const again = (await api(`/api/compliance/items?client_id=${c.id}&from=2026-09-01&to=2026-11-30&include=gst`, { cookie: md.cookie })).body.data as Item[]
     expect(again.find((r) => r.form_code === 'GSTR3B' && r.period_key === '2026-09')).toMatchObject({ status: 'filed', overdue: false })
     expect(again.some((r) => r.source === 'tds')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('INC_20A is seeded as a clock form with internal target 30 and statutory 180', async () => {

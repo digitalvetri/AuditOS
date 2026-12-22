@@ -7,7 +7,9 @@ import { can, requireSession, type Session } from '../platform/auth.js'
 import { canEditRole } from '../platform/roleRank.js'
 import { writeAudit } from '../platform/audit.js'
 import type { PermissionCode, Scope } from '../platform/rbac/matrix.js'
-import { MODULES, moduleCodes, scopeFor, VISIBLE_ROLE_CODES } from '../platform/rbac/modules.js'
+import { MODULES, moduleCodes, scopeFor, VISIBLE_ROLE_CODES, type ModuleCode } from '../platform/rbac/modules.js'
+import { cleanRoleHiddenPages, pageModule, ROLE_SWITCHABLE_PAGE_KEYS } from '../platform/pages.js'
+import { ASSIGNABLE_TEMPLATE_ROLES, templateToApi } from '../platform/accessTemplates.js'
 import {
   departmentToApi, designationToApi, expenseCategoryToApi, holidayToApi,
   leaveTypeToApi, permissionToApi, roleToApi, statutoryRateToApi,
@@ -717,9 +719,14 @@ settingsRouter.put('/roles/:roleId/permissions/:permissionCode', handler(async (
 // Integrations), not per code. "Full" = every code in the module at the
 // scope `scopeFor` gives the role (organisation, except an Associate's or
 // Intern's own tool documents); "none" = no code in it. A role whose rows were edited
-// one by one reads back as "partial".
+// one by one reads back as "partial". "selected" = full, with some of the
+// module's pages switched off for the role (Role.hiddenPages): only the ticked
+// pages open for everyone holding it.
 
-type ModuleAccess = 'full' | 'none' | 'partial'
+type ModuleAccess = 'full' | 'none' | 'partial' | 'selected'
+
+/** The role-switchable pages of one module, in catalogue order. */
+const modulePages = (module: ModuleCode) => ROLE_SWITCHABLE_PAGE_KEYS.filter((k) => pageModule(k) === module)
 
 settingsRouter.get('/role-modules', handler(async (req, res) => {
   const session = requireSession(req)
@@ -737,11 +744,14 @@ settingsRouter.get('/role-modules', handler(async (req, res) => {
       const codes = moduleCodes(m.code)
       const full = codes.every((c) => held.get(c) === scopeFor(code, c))
       const none = codes.every((c) => !held.has(c))
-      return [m.code, (full ? 'full' : none ? 'none' : 'partial') as ModuleAccess]
+      const pagesOff = full && modulePages(m.code).some((k) => r.hiddenPages.includes(k))
+      return [m.code, (pagesOff ? 'selected' : full ? 'full' : none ? 'none' : 'partial') as ModuleAccess]
     }))
-    return [{ ...roleToApi(r), modules }]
+    return [{ ...roleToApi(r), modules, hidden_pages: cleanRoleHiddenPages(r.hiddenPages) }]
   })
-  ok(res, { modules: MODULES, roles: out })
+  // The pages each module's "Selected" lists.
+  const pages = Object.fromEntries(MODULES.map((m) => [m.code, modulePages(m.code)]))
+  ok(res, { modules: MODULES, roles: out, pages })
 }))
 
 /**
@@ -777,7 +787,11 @@ settingsRouter.put('/roles/:roleId/modules/:module', handler(async (req, res) =>
   const permissions = await prisma.permission.findMany({ where: { code: { in: codes }, deletedAt: null } })
   if (body.data.access === 'full') requireHolds(session, permissions.map((p) => ({ code: p.code, scope: scopeFor(role.code, p.code) })))
   const ids = permissions.map((p) => p.id)
+  // Full or No access is the whole module: drop any page switched off in it.
+  const inModule = new Set(modulePages(module))
+  const hiddenPages = cleanRoleHiddenPages(role.hiddenPages).filter((k) => !inModule.has(k))
   await prisma.$transaction([
+    prisma.role.update({ where: { id: role.id }, data: { hiddenPages, updatedBy: session.userId } }),
     prisma.rolePermission.deleteMany({ where: { roleId: role.id, permissionId: { in: ids } } }),
     ...(body.data.access === 'full'
       ? [prisma.rolePermission.createMany({
@@ -795,4 +809,155 @@ settingsRouter.put('/roles/:roleId/modules/:module', handler(async (req, res) =>
     req,
   })
   ok(res, { role: roleToApi(role), module, access: body.data.access })
+}))
+
+/**
+ * "Selected" on the Roles screen: the module's pages switched off for every
+ * login with this role. The role must hold the module in full; Settings is
+ * never switchable here (cleanRoleHiddenPages drops it). Only this module's
+ * pages change; the role's other modules keep theirs.
+ */
+settingsRouter.put('/roles/:roleId/modules/:module/pages', handler(async (req, res) => {
+  const session = requireSession(req)
+  requireManage(session)
+
+  const module = MODULES.find((m) => m.code === req.params.module)?.code
+  if (!module) throw ApiError.notFound('Module not found.')
+  const body = z.object({ hidden_pages: z.array(z.string()).max(200) }).safeParse(req.body ?? {})
+  if (!body.success) throw ApiError.badRequest('hidden_pages must be a list of page keys.')
+
+  const role = await prisma.role.findUnique({
+    where: { id: req.params.roleId },
+    include: { permissions: { include: { permission: true } } },
+  })
+  if (!role || role.deletedAt || !canEditRole(session, role.code)) throw ApiError.notFound('Role not found.')
+
+  const inModule = modulePages(module)
+  const unknown = body.data.hidden_pages.filter((k) => !inModule.includes(k))
+  if (unknown.length) throw ApiError.badRequest(`Not a page of this module: ${unknown.join(', ')}.`)
+  if (inModule.length && body.data.hidden_pages.length >= inModule.length) {
+    throw ApiError.badRequest('Leave at least one page ticked, or choose No access.')
+  }
+  const held = new Map(role.permissions.map((rp) => [rp.permission.code, rp.scope]))
+  if (!moduleCodes(module).every((c) => held.get(c) === scopeFor(role.code, c))) {
+    throw ApiError.conflict('module_not_full', 'Give the role this module (Full access) before choosing its pages.')
+  }
+
+  const before = cleanRoleHiddenPages(role.hiddenPages)
+  const hiddenPages = cleanRoleHiddenPages([...before.filter((k) => !inModule.includes(k)), ...body.data.hidden_pages])
+  await prisma.role.update({ where: { id: role.id }, data: { hiddenPages, updatedBy: session.userId } })
+  await writeAudit({
+    actorUserId: session.userId,
+    action: 'role_pages.changed',
+    entityType: 'Role',
+    entityId: role.id,
+    before: { module, hidden_pages: before.filter((k) => inModule.includes(k)) },
+    after: { module, hidden_pages: hiddenPages.filter((k) => inModule.includes(k)) },
+    req,
+  })
+  ok(res, { role: roleToApi(role), module, hidden_pages: hiddenPages })
+}))
+
+// ── Access templates (Settings → Access templates) ───────────────────────
+// Named page sets for a role (Intern): "GST intern", "Audit intern". A login
+// on a template opens the template's pages instead of the role's; editing a
+// template changes every login on it; deleting one returns them to the role.
+
+const templateBody = z.object({
+  name: z.string().trim().min(1, 'Give the template a name.').max(60),
+  pages: z.array(z.string()).max(200),
+})
+
+async function roleForTemplates(roleCode: string) {
+  if (!ASSIGNABLE_TEMPLATE_ROLES.includes(roleCode)) throw ApiError.badRequest('Templates are for Intern logins.')
+  const role = await prisma.role.findUnique({
+    where: { code: roleCode },
+    include: { permissions: { include: { permission: true } } },
+  })
+  if (!role || role.deletedAt) throw ApiError.notFound('Role not found.')
+  return role
+}
+
+function cleanTemplatePages(pages: string[]) {
+  const unknown = pages.filter((k) => !ROLE_SWITCHABLE_PAGE_KEYS.includes(k))
+  if (unknown.length) throw ApiError.badRequest(`Not a page a template can hold: ${unknown.join(', ')}.`, { pages: ['Unknown page.'] })
+  const clean = cleanRoleHiddenPages(pages)
+  if (!clean.length) throw ApiError.badRequest('Tick at least one page.', { pages: ['Tick at least one page.'] })
+  return clean
+}
+
+settingsRouter.get('/access-templates', handler(async (req, res) => {
+  const session = requireSession(req)
+  requireManage(session)
+  const roleCode = typeof req.query.role === 'string' ? req.query.role : 'intern'
+  const role = await roleForTemplates(roleCode)
+  const templates = await prisma.accessTemplate.findMany({
+    where: { roleCode },
+    orderBy: { name: 'asc' },
+    include: { _count: { select: { users: { where: { deletedAt: null, roleId: role.id } } } } },
+  })
+  ok(res, {
+    role: { id: role.id, code: role.code, name: role.name },
+    // The role's own pages, so a new template can start from them.
+    role_grants: role.permissions.filter((rp) => !rp.permission.deletedAt)
+      .map((rp) => ({ permission: rp.permission.code, scope: rp.scope })),
+    role_hidden_pages: cleanRoleHiddenPages(role.hiddenPages),
+    switchable_pages: ROLE_SWITCHABLE_PAGE_KEYS,
+    templates: templates.map((t) => ({ ...templateToApi(t), login_count: t._count.users })),
+  })
+}))
+
+settingsRouter.post('/access-templates', handler(async (req, res) => {
+  const session = requireSession(req)
+  requireManage(session)
+  const body = templateBody.extend({ role_code: z.string().default('intern') }).safeParse(req.body ?? {})
+  if (!body.success) throw ApiError.badRequest(body.error.issues[0]?.message ?? 'name and pages are required.', body.error.flatten().fieldErrors)
+  await roleForTemplates(body.data.role_code)
+  const pages = cleanTemplatePages(body.data.pages)
+  const org = await prisma.organisation.findFirstOrThrow({ where: { deletedAt: null } })
+  const clash = await prisma.accessTemplate.findFirst({
+    where: { organisationId: org.id, roleCode: body.data.role_code, name: { equals: body.data.name, mode: 'insensitive' } },
+  })
+  if (clash) throw ApiError.conflict('name_taken', 'A template with this name already exists.')
+  const t = await prisma.accessTemplate.create({
+    data: { organisationId: org.id, roleCode: body.data.role_code, name: body.data.name, pages, createdBy: session.userId, updatedBy: session.userId },
+  })
+  await writeAudit({ actorUserId: session.userId, action: 'access_template.created', entityType: 'AccessTemplate', entityId: t.id, after: { name: t.name, pages }, req })
+  ok(res, templateToApi(t))
+}))
+
+settingsRouter.put('/access-templates/:id', handler(async (req, res) => {
+  const session = requireSession(req)
+  requireManage(session)
+  const body = templateBody.safeParse(req.body ?? {})
+  if (!body.success) throw ApiError.badRequest(body.error.issues[0]?.message ?? 'name and pages are required.', body.error.flatten().fieldErrors)
+  const before = await prisma.accessTemplate.findUnique({ where: { id: req.params.id } })
+  if (!before) throw ApiError.notFound('Template not found.')
+  const pages = cleanTemplatePages(body.data.pages)
+  const clash = await prisma.accessTemplate.findFirst({
+    where: { organisationId: before.organisationId, roleCode: before.roleCode, id: { not: before.id }, name: { equals: body.data.name, mode: 'insensitive' } },
+  })
+  if (clash) throw ApiError.conflict('name_taken', 'A template with this name already exists.')
+  const t = await prisma.accessTemplate.update({
+    where: { id: before.id }, data: { name: body.data.name, pages, updatedBy: session.userId },
+  })
+  await writeAudit({
+    actorUserId: session.userId, action: 'access_template.updated', entityType: 'AccessTemplate', entityId: t.id,
+    before: { name: before.name, pages: before.pages }, after: { name: t.name, pages }, req,
+  })
+  ok(res, templateToApi(t))
+}))
+
+/** Logins on it go back to their role's pages (the relation is SET NULL). */
+settingsRouter.delete('/access-templates/:id', handler(async (req, res) => {
+  const session = requireSession(req)
+  requireManage(session)
+  const t = await prisma.accessTemplate.findUnique({ where: { id: req.params.id } })
+  if (!t) throw ApiError.notFound('Template not found.')
+  await prisma.accessTemplate.delete({ where: { id: t.id } })
+  await writeAudit({
+    actorUserId: session.userId, action: 'access_template.deleted', entityType: 'AccessTemplate', entityId: t.id,
+    before: { name: t.name, pages: t.pages }, req,
+  })
+  ok(res, { id: t.id })
 }))

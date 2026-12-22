@@ -1,11 +1,13 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import { istToday } from '../../lib/dates.js'
 import { ApiError, handler, ok } from '../../lib/http.js'
 import { can, requireSession, type Session } from '../../platform/auth.js'
 import { requireWorkstation } from '../../platform/workstation/scope.js'
 import type { Scope } from '../../platform/rbac/matrix.js'
 import { TaskService, taskScopeWhere } from './service.js'
 import { TaskReports } from './reports.js'
+import { dailyReport } from './daily-report.js'
 import {
   startTask, pauseTask, resumeTask, completeTask, cancelTask, reopenTask,
   TASK_PRIORITIES, type TaskActor,
@@ -123,6 +125,14 @@ tasksRouter.get('/reports/estimated-vs-actual', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.task.report', 'workstation.task.read')
   ok(res, await TaskReports.estimatedVsActual(session, scope, reportFilters(req.query)))
+}))
+
+/** Tasks → Daily report: per employee, one IST day (default today). */
+tasksRouter.get('/reports/daily', handler(async (req, res) => {
+  const session = requireSession(req)
+  const scope = requireWorkstation(session, 'workstation.task.report', 'workstation.task.read')
+  const q = parse(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-21.').optional() }), req.query, 'Invalid date.')
+  ok(res, await dailyReport(session, scope, q.date ?? istToday()))
 }))
 
 tasksRouter.get('/reports/timesheet', handler(async (req, res) => {

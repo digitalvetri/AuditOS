@@ -5,7 +5,7 @@
  * new profile.
  */
 import { useEffect, useState, type FormEvent } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/Button';
 import { Input } from '@/components/Input';
 import { useToast } from '@/components/Toast';
@@ -13,6 +13,9 @@ import { employeeApi, type CreatedLogin, type EmployeeCreateInput } from './api'
 import { LOGIN_ROLE_OPTIONS, LoginDetails } from './LoginDetails';
 import { EMPLOYEE_TYPE_LABEL, SELECTABLE_EMPLOYEE_TYPES, type Employee } from '@/data/models';
 import { istToday } from '@/lib/dates';
+import { accessTemplatesApi } from '@/modules/settings/api';
+import { useAuth } from '@/platform/auth/AuthContext';
+import { can } from '@/platform/rbac/can';
 
 interface Props {
   open: boolean;
@@ -32,6 +35,14 @@ export function EmployeeCreateModal({ open, onClose, onCreated }: Props) {
   const [form, setForm] = useState<EmployeeCreateInput>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ id: string; name: string; login: CreatedLogin } | null>(null);
+  const { session } = useAuth();
+  // Access templates are for Intern logins; listing them needs Settings.
+  const isIntern = form.role_code === 'intern';
+  const templates = useQuery({
+    queryKey: ['settings', 'access-templates', 'intern'],
+    queryFn: () => accessTemplatesApi.list('intern'),
+    enabled: open && isIntern && can(session?.role.code, 'settings.manage', 'organisation'),
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -76,6 +87,7 @@ export function EmployeeCreateModal({ open, onClose, onCreated }: Props) {
       phone: form.phone?.trim() || undefined,
       joining_date: form.joining_date || undefined,
       password: form.password || undefined,
+      access_template_id: isIntern ? form.access_template_id || null : null,
     });
   };
 
@@ -136,6 +148,25 @@ export function EmployeeCreateModal({ open, onClose, onCreated }: Props) {
               </select>
             </label>
           </div>
+          {isIntern && templates.data ? (
+            <label className="block">
+              <span className="block text-11 uppercase tracking-[0.06em] text-neutral-500 mb-1">Access template</span>
+              <select
+                value={form.access_template_id ?? ''}
+                onChange={(e) => set('access_template_id', e.target.value || null)}
+                className={selectCls}
+                data-testid="employee-create-template"
+              >
+                <option value="">Intern role's pages (no template)</option>
+                {templates.data.templates.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.pages.length} pages</option>)}
+              </select>
+              <span className="block text-12 text-neutral-500 mt-1">
+                {templates.data.templates.length
+                  ? 'Change it later, or adjust pages for this person, on their Page access tab.'
+                  : 'No templates yet: add them in Settings → Access templates.'}
+              </span>
+            </label>
+          ) : null}
           <Input
             label="Login password"
             type="text"

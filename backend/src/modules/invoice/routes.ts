@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import type { Prisma } from '@prisma/client'
 import { istToday } from '../../lib/dates.js'
+import { fyOfDate } from '../compliance/engine.js'
 import { z } from 'zod'
 import { ApiError, handler, noContent, ok } from '../../lib/http.js'
 import { requireSession } from '../../platform/auth.js'
@@ -18,7 +19,7 @@ import { GSTIN_RE } from '../gst/validate.js'
 import { firmGstin, firmOrgId, firmStateCode, formBool, placeOfSupplySchema, stateNameForCode } from './supply.js'
 import { checkInvoiceLink, createInvoiceLink, listInvoiceLinks } from '../integrations/payment-links.js'
 import { isGateway } from '../integrations/gateways.js'
-import { isFy, salesRegister, salesRegisterWorkbook } from './sales-register.js'
+import { fyMonths, isFy, monthsBetween, salesRegister, salesRegisterWorkbook, type RegisterPeriod } from './sales-register.js'
 import { highestIssued, peekNext, resolvePrefix, seriesConfig } from '../../platform/workstation/numbering.js'
 
 /**
@@ -199,23 +200,42 @@ invoicesRouter.get('/summary', handler(async (req, res) => {
 }))
 
 /** Official docs → Sales register: the FY's issued invoices month by month. */
-const fyQuery = z.object({ fy: z.string().refine(isFy, 'Use a financial year like 2026-27.').optional() })
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-09-30.')
+const fyQuery = z.object({
+  fy: z.string().refine(isFy, 'Use a financial year like 2026-27.').optional(),
+  // One month of that year, e.g. 2026-09.
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-09.').optional(),
+  // Or a date range instead of a year.
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+})
+  .refine((q) => !q.month || fyMonths(q.fy ?? fyOfDate(istToday())).includes(q.month), { message: 'That month is not in the financial year.' })
+  .refine((q) => !q.from === !q.to, { message: 'Give both a From and a To date.' })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, { message: 'The From date is after the To date.' })
+  .refine((q) => !q.from || !q.to || q.from > q.to || monthsBetween(q.from.slice(0, 7), q.to.slice(0, 7)).length <= 120, { message: 'Choose a range of ten years or less.' })
+  .refine((q) => !q.from || (!q.fy && !q.month), { message: 'Choose a year or a date range, not both.' })
+
+const periodOf = (q: z.infer<typeof fyQuery>): RegisterPeriod => (q.from && q.to ? { from: q.from, to: q.to } : { fy: q.fy, month: q.month })
+
+/** A file name for the period: sales-register-2026-27 / -2026-09 / -2026-06-15-to-2026-09-30. */
+const periodName = (reg: { fy: string | null; month: string | null; from: string; to: string; range: boolean }) =>
+  reg.range ? `${reg.from}-to-${reg.to}` : reg.month ?? reg.fy
 
 invoicesRouter.get('/sales-register', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.invoice.read')
-  const q = parse(fyQuery, req.query, 'Invalid year.')
-  ok(res, await salesRegister(session, scope, q.fy))
+  const q = parse(fyQuery, req.query, 'Invalid year, month or dates.')
+  ok(res, await salesRegister(session, scope, periodOf(q)))
 }))
 
 invoicesRouter.get('/sales-register/export', handler(async (req, res) => {
   const session = requireSession(req)
   const scope = requireWorkstation(session, 'workstation.invoice.read')
-  const q = parse(fyQuery, req.query, 'Invalid year.')
-  const reg = await salesRegister(session, scope, q.fy)
+  const q = parse(fyQuery, req.query, 'Invalid year, month or dates.')
+  const reg = await salesRegister(session, scope, periodOf(q))
   const buf = await (await salesRegisterWorkbook(reg)).xlsx.writeBuffer()
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  res.setHeader('Content-Disposition', `attachment; filename="sales-register-${reg.fy}.xlsx"`)
+  res.setHeader('Content-Disposition', `attachment; filename="sales-register-${periodName(reg)}.xlsx"`)
   res.setHeader('Cache-Control', 'no-store')
   res.end(Buffer.from(buf as ArrayBuffer))
 }))

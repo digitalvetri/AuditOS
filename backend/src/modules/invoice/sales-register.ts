@@ -9,6 +9,8 @@
  *
  *   GET /api/invoices/sales-register?fy=2026-27          JSON
  *   GET /api/invoices/sales-register/export?fy=2026-27   .xlsx
+ * Either takes &month=2026-09 (a month of that FY) for one month only, or
+ * from=2026-06-15&to=2026-09-30 (dates, any range) instead of a year.
  */
 import ExcelJS from 'exceljs'
 import { prisma } from '../../lib/prisma.js'
@@ -58,10 +60,30 @@ export function fyMonths(fy: string): string[] {
 
 export const isFy = (s: string) => /^\d{4}-\d{2}$/.test(s) && fyLabel(Number(s.slice(0, 4))) === s
 
-export async function salesRegister(session: Session, scope: Scope, fy: string = fyOfDate(istToday())) {
-  const months = fyMonths(fy)
-  const from = `${months[0]}-01`
-  const to = `${months[11]}-31`
+/** Every month from one 'YYYY-MM' to another, both included. */
+export function monthsBetween(first: string, last: string): string[] {
+  const out: string[] = []
+  let [y, m] = first.split('-').map(Number)
+  const [ly, lm] = last.split('-').map(Number)
+  while (y < ly || (y === ly && m <= lm)) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`)
+    m += 1
+    if (m > 12) { m = 1; y += 1 }
+  }
+  return out
+}
+
+/** What the register covers: a financial year, one month of it, or a date range. */
+export type RegisterPeriod = { fy?: string; month?: string } | { from: string; to: string }
+
+export async function salesRegister(session: Session, scope: Scope, period: RegisterPeriod = {}) {
+  const range = 'from' in period ? period : null
+  const year = 'from' in period ? null : period
+  const fy = year ? year.fy ?? fyOfDate(istToday()) : null
+  const month = year?.month ?? null
+  const months = range ? monthsBetween(range.from.slice(0, 7), range.to.slice(0, 7)) : month ? [month] : fyMonths(fy!)
+  const from = range ? range.from : `${months[0]}-01`
+  const to = range ? range.to : `${months[months.length - 1]}-31`
   const where = await visibleWhere(session, scope)
 
   const invoices = await prisma.invoice.findMany({
@@ -101,7 +123,7 @@ export async function salesRegister(session: Session, scope: Scope, fy: string =
   ].sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number))
 
   const byMonth = new Map(months.map((m) => [m, { month: m, invoices: 0, credit_notes: 0, sales: zero(), credits: zero(), net: zero() } as RegisterMonth]))
-  const totals: RegisterMonth = { month: fy, invoices: 0, credit_notes: 0, sales: zero(), credits: zero(), net: zero() }
+  const totals: RegisterMonth = { month: fy ?? `${from}..${to}`, invoices: 0, credit_notes: 0, sales: zero(), credits: zero(), net: zero() }
   for (const r of rows) {
     const m = byMonth.get(r.month)
     if (!m) continue
@@ -109,7 +131,7 @@ export async function salesRegister(session: Session, scope: Scope, fy: string =
       if (r.kind === 'invoice') { t.invoices += 1; add(t.sales, r); add(t.net, r) } else { t.credit_notes += 1; add(t.credits, r); add(t.net, r, -1) }
     }
   }
-  return { fy, months: [...byMonth.values()], totals, rows }
+  return { fy, month, from, to, range: !!range, months: [...byMonth.values()], totals, rows }
 }
 
 const STATUS: Record<string, string> = {
@@ -144,7 +166,8 @@ export async function salesRegisterWorkbook(reg: Awaited<ReturnType<typeof sales
     ng: rupees(m.net.cgst + m.net.sgst + m.net.igst), nv: rupees(m.net.total),
   })
   for (const m of reg.months) sum.addRow(line(monthName(m.month), m))
-  sum.addRow(line(`FY ${reg.fy}`, reg.totals)).font = { bold: true }
+  const label = reg.range ? `${reg.from} to ${reg.to}` : reg.month ? `Total ${monthName(reg.month)}` : `FY ${reg.fy}`
+  sum.addRow(line(label, reg.totals)).font = { bold: true }
   sum.getRow(1).font = { bold: true }
   sum.views = [{ state: 'frozen', ySplit: 1 }]
 

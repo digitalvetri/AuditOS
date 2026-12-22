@@ -136,6 +136,8 @@ async function wipe() {
   await prisma.salaryStructure.deleteMany({})
   await prisma.statutoryRate.deleteMany({})
   await prisma.notification.deleteMany({})
+  // Other suites add employees through the API, which seeds leave balances.
+  await prisma.leaveBalance.deleteMany({})
   await prisma.employee.deleteMany({})
 }
 

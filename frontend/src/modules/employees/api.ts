@@ -84,6 +84,8 @@ export interface EmployeeCreateInput {
   role_code?: string;
   /** Set by the admin; left out, the server generates one. */
   password?: string;
+  /** Intern logins: the access template (page set) to start from. */
+  access_template_id?: string | null;
 }
 
 /** Shown once after the password is set; it can't be fetched again. */
@@ -133,8 +135,11 @@ export const employeeApi = {
 
   /** Pages switched off for this employee's login, and the role grants they narrow. */
   getPageAccess: (id: string) => api.get<PageAccess>(`/api/employees/${id}/page-access`),
-  setPageAccess: (id: string, hiddenPages: string[], extraPages: string[]) =>
-    api.put<PageAccess>(`/api/employees/${id}/page-access`, { hidden_pages: hiddenPages, extra_pages: extraPages }),
+  setPageAccess: (id: string, hiddenPages: string[], extraPages: string[], accessTemplateId?: string | null) =>
+    api.put<PageAccess>(`/api/employees/${id}/page-access`, {
+      hidden_pages: hiddenPages, extra_pages: extraPages,
+      ...(accessTemplateId !== undefined ? { access_template_id: accessTemplateId } : {}),
+    }),
 
   deactivate: (id: string) =>
     api.post<{ employee: Employee }>(`/api/employees/${id}/deactivate`),
@@ -161,7 +166,13 @@ export function isFullEmployee(row: EmployeeRow): row is Employee & { today_atte
 
 export interface PageAccess {
   role: { id: string; code: string; name: string };
+  /** The access template this login starts from instead of its role, if any. */
+  access_template: { id: string; name: string; pages: string[] } | null;
+  /** Templates this login could be put on (Intern logins only). */
+  templates: { id: string; name: string; pages: string[] }[];
   role_grants: { permission: string; scope: 'self' | 'department' | 'organisation' }[];
+  /** Pages the role switches off for everyone with it (Roles & permissions → Selected). */
+  role_hidden_pages?: string[];
   hidden_pages: string[];
   /** Pages beyond the role switched on for this login. */
   extra_pages: string[];

@@ -9,7 +9,7 @@ import {
 } from '../platform/auth.js'
 import { writeAudit } from '../platform/audit.js'
 import { passwordProblem } from '../platform/password.js'
-import { cleanExtraPages, cleanHiddenPages, loginGrants } from '../platform/pages.js'
+import { loginGrants, loginPageAccess } from '../platform/pages.js'
 import type { Scope } from '../platform/rbac/matrix.js'
 
 /**
@@ -33,10 +33,12 @@ const loginSchema = z.object({
 async function sessionPayload(userId: string) {
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: userId },
-    include: { role: { include: { permissions: { include: { permission: true } } } }, employee: true },
+    include: { role: { include: { permissions: { include: { permission: true } } } }, employee: true, accessTemplate: true },
   })
-  const hidden = cleanHiddenPages(user.hiddenPages)
-  const extra = cleanExtraPages(user.extraPages, hidden)
+  const { hidden, extra } = loginPageAccess({
+    roleCode: user.role.code, roleHidden: user.role.hiddenPages, template: user.accessTemplate,
+    userHidden: user.hiddenPages, userExtra: user.extraPages,
+  })
   return {
     user: { id: user.id, email: user.email },
     // An Admin-issued password: the client must route to /set-password.

@@ -7,7 +7,7 @@
  */
 import { useSearchParams } from 'react-router-dom';
 import {
-  BadgePercent, Building2, CalendarDays, CalendarRange, Hash, KeyRound, Receipt, ShieldCheck, Users,
+  BadgePercent, Building2, CalendarDays, CalendarRange, Hash, KeyRound, LayoutTemplate, Receipt, ShieldCheck, Users,
 } from 'lucide-react';
 import { useAuth } from '@/platform/auth/AuthContext';
 import { can } from '@/platform/rbac/can';
@@ -16,6 +16,7 @@ import { LeaveTypesSection } from '@/modules/settings/LeaveTypesSection';
 import { ExpenseCategoriesSection } from '@/modules/settings/ExpenseCategoriesSection';
 import { StatutoryRatesSection } from '@/modules/settings/StatutoryRatesSection';
 import { RolesSection } from '@/modules/settings/RolesSection';
+import { AccessTemplatesSection } from '@/modules/settings/AccessTemplatesSection';
 import { UsersSection } from '@/modules/settings/UsersSection';
 import { DataProtectionSection } from '@/modules/settings/DataProtectionSection';
 import { NumberingSection } from '@/modules/settings/NumberingSection';
@@ -29,6 +30,7 @@ type Section =
   | 'numbering'
   | 'users'
   | 'roles'
+  | 'access-templates'
   | 'data-protection';
 
 /** Each group's tint for the menu's icon squares (the dashboard palette). */
@@ -47,6 +49,7 @@ const SECTIONS: { id: Section; label: string; group: string; icon: typeof Buildi
   { id: 'numbering', label: 'Invoice & quotation numbers', group: 'Finance', icon: Hash },
   { id: 'users', label: 'Users', group: 'Access', icon: Users },
   { id: 'roles', label: 'Roles & permissions', group: 'Access', icon: KeyRound },
+  { id: 'access-templates', label: 'Access templates', group: 'Access', icon: LayoutTemplate },
   { id: 'data-protection', label: 'Data protection', group: 'Access', icon: ShieldCheck },
 ];
 
@@ -142,6 +145,7 @@ export function SettingsPage() {
           {section === 'statutory-rates' ? <StatutoryRatesSection /> : null}
           {section === 'users' && isAdmin ? <UsersSection /> : null}
           {section === 'roles' ? <RolesSection /> : null}
+          {section === 'access-templates' ? <AccessTemplatesSection /> : null}
           {section === 'data-protection' && isAdmin ? <DataProtectionSection /> : null}
           {section === 'numbering' && isAdmin ? <NumberingSection /> : null}
         </main>
