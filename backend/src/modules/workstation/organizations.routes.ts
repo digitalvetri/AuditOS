@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { assertItemsOpen, folderStatuses, isGated } from './folder-access-gate.js'
 import { Router } from 'express'
 import multer from 'multer'
 import { z } from 'zod'
@@ -159,7 +160,12 @@ organizationsRouter.get('/:id/organization/documents', handler(async (req, res) 
   const type = typeof req.query.type === 'string' && req.query.type !== 'all' ? req.query.type : null
 
   const family = [org, ...children]
-  const perClient = await Promise.all(family.map(async (c) => ({ c, folders: await buildClientFolders(session, c) })))
+  // Interns see only the client folders an Admin has opened for them.
+  const perClient = await Promise.all(family.map(async (c) => {
+    const statuses = await folderStatuses(session, c.id)
+    const folders = await buildClientFolders(session, c)
+    return { c, folders: statuses ? folders.filter((f) => statuses.get(f.key) === 'approved') : folders }
+  }))
 
   const rows = perClient.flatMap(({ c, folders }) => folders.flatMap((f) => f.items.map((it) => ({
     ...it,
@@ -217,6 +223,13 @@ organizationsRouter.post('/:id/organization/documents/merge', handler(async (req
     if (!family.has(it.client_id)) throw ApiError.forbidden('One of the documents is not in this organization.')
   }
 
+  if (isGated(session)) {
+    for (const id of new Set(parsed.data.items.map((it) => it.client_id))) {
+      const c = family.get(id)!
+      await assertItemsOpen(session, id, await buildClientFolders(session, c),
+        parsed.data.items.filter((it) => it.client_id === id).map((it) => ({ source: it.source, ref: it.ref })))
+    }
+  }
   const title = parsed.data.title || 'Consolidated documents'
   const fullTitle = `${org.companyName} - ${title}`
   const { bytes, pageCount, skipped } = await mergeDocuments(

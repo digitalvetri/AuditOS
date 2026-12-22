@@ -4,7 +4,7 @@ import type {
   ClientContact,
   Activity, AssignableEmployee, ClientDetail, ClientDocument, ClientListItem,
   ClientService, DashboardResponse, DocumentCategory, EwayResponse, FollowUp,
-  GstProfile, Lead, ListResponse, SearchResponse, ServiceCatalogItem, Task,
+  GstBranch, GstProfile, Lead, ListResponse, SearchResponse, ServiceCatalogItem, Task,
   TeamGridResponse,
   ClientDocumentFolders, OrganizationDocuments, OrganizationOverview,
   ClientShareLink, ClientPortalDocuments,
@@ -290,7 +290,12 @@ export const workstationApi = {
     api.get<{ url: string; expires_at: string }>(`/api/client-documents/${id}/versions/${version}/link`),
 
   // ── GST ─────────────────────────────────────────────────────────────────
-  clientGst: (clientId: string) => api.get<GstProfile | null>(`/api/clients/${clientId}/gst`),
+  clientGst: (clientId: string, gstProfileId?: string) =>
+    api.get<GstProfile | null>(`/api/clients/${clientId}/gst${gstProfileId ? `?gst_profile_id=${encodeURIComponent(gstProfileId)}` : ''}`),
+  addGstBranch: (clientId: string, body: { branch_name: string; gstin: string; state?: string; filing_frequency: string }) =>
+    api.post<GstBranch>(`/api/clients/${clientId}/gst/branches`, body),
+  updateGstBranch: (clientId: string, profileId: string, body: Partial<{ branch_name: string; state: string; filing_frequency: string; active: boolean }>) =>
+    api.patch<GstBranch>(`/api/clients/${clientId}/gst/branches/${profileId}`, body),
 
   // ── E-way (simulated) ───────────────────────────────────────────────────
   clientEway: (clientId: string) => api.get<EwayResponse>(`/api/clients/${clientId}/eway`),

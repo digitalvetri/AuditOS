@@ -3,6 +3,7 @@
  * rest of the Workstation API. Paise are sent as plain numbers — every GST
  * figure is far inside 2^53, and the client formats them as rupees.
  */
+import { gstClientName, branchLabel } from './branch.js'
 import type { EmployeeLookup } from '../../api/workstation.serialize.js'
 import {
   daysRemaining, dueLabel, deriveOverall, nextDueOf, type StageView,
@@ -28,6 +29,8 @@ export interface PeriodRow {
     gstin: string
     legalName: string | null
     state?: string | null
+    isMain?: boolean
+    branchName?: string | null
     registrationType: string
     filingFrequency: string
     client: { id: string; companyName: string } | null
@@ -101,7 +104,8 @@ export function periodToApi(p: PeriodRow, employees: EmployeeLookup, openExcepti
     period_type: p.periodType,
 
     client_id: p.gstProfile.client?.id ?? null,
-    client_name: p.gstProfile.client?.companyName ?? p.gstProfile.legalName ?? null,
+    client_name: p.gstProfile.client ? gstClientName(p.gstProfile.client.companyName, p.gstProfile) : p.gstProfile.legalName ?? null,
+    branch_name: branchLabel(p.gstProfile),
     gstin: p.gstProfile.gstin,
     registration_type: p.gstProfile.registrationType,
     filing_frequency: p.gstProfile.filingFrequency,
@@ -147,13 +151,16 @@ export function profileToApi(p: {
   registrationDate: string | null; assignedEmployeeId: string | null; reviewerEmployeeId: string | null
   contactPerson: string | null; contactEmail: string | null; contactPhone: string | null
   address: string | null; active: boolean; nextDueDate: string | null
+  isMain?: boolean; branchName?: string | null
   client: { id: string; companyName: string } | null
   _count?: { periods: number }
 }, employees: EmployeeLookup) {
   return {
     id: p.id,
     client_id: p.client?.id ?? null,
-    client_name: p.client?.companyName ?? null,
+    client_name: p.client ? gstClientName(p.client.companyName, p) : null,
+    branch_name: branchLabel(p),
+    is_main: p.isMain ?? true,
     legal_name: p.legalName,
     gstin: p.gstin,
     pan: p.pan,

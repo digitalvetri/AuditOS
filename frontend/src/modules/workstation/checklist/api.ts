@@ -103,6 +103,15 @@ export interface ChecklistOverview {
 
 const base = (kind: ChecklistKind) => `/api/checklists/${kind}`;
 
+/**
+ * A client, or one GST branch of it (`branch` = its GST profile id). Each
+ * branch keeps its own checklist; a plain id is the client's main one.
+ */
+export type ClientRef = string | { id: string; branch: string };
+const clientPath = (kind: ChecklistKind, ref: ClientRef, suffix = '') => typeof ref === 'string'
+  ? `${base(kind)}/clients/${ref}${suffix}`
+  : `${base(kind)}/clients/${ref.id}${suffix}?gst_profile_id=${encodeURIComponent(ref.branch)}`;
+
 export const checklistApi = {
   catalog: (kind: ChecklistKind = 'gst') =>
     api.get<{ categories: ChecklistCategory[]; services: MasterService[] }>(`${base(kind)}/catalog`),
@@ -111,18 +120,18 @@ export const checklistApi = {
 
   overview: (kind: ChecklistKind = 'gst') => api.get<ChecklistOverview>(`${base(kind)}/overview`),
 
-  list: (clientId: string, kind: ChecklistKind = 'gst') =>
-    api.get<{ items: ChecklistItem[]; summary: ChecklistSummary }>(`${base(kind)}/clients/${clientId}`),
-  get: (clientId: string, id: string, kind: ChecklistKind = 'gst') =>
-    api.get<ChecklistItemDetail>(`${base(kind)}/clients/${clientId}/items/${id}`),
-  initialize: (clientId: string, service_ids: string[], kind: ChecklistKind = 'gst') =>
-    api.post<{ items: ChecklistItem[]; summary: ChecklistSummary }>(`${base(kind)}/clients/${clientId}/initialize`, { service_ids }),
-  addItem: (clientId: string, input: ItemInput, kind: ChecklistKind = 'gst') =>
-    api.post<ChecklistItemDetail>(`${base(kind)}/clients/${clientId}/items`, input),
-  update: (clientId: string, id: string, patch: ItemPatch, kind: ChecklistKind = 'gst') =>
-    api.patch<ChecklistItemDetail>(`${base(kind)}/clients/${clientId}/items/${id}`, patch),
-  remove: (clientId: string, id: string, kind: ChecklistKind = 'gst') =>
-    api.delete<void>(`${base(kind)}/clients/${clientId}/items/${id}`),
+  list: (clientId: ClientRef, kind: ChecklistKind = 'gst') =>
+    api.get<{ items: ChecklistItem[]; summary: ChecklistSummary }>(clientPath(kind, clientId)),
+  get: (clientId: ClientRef, id: string, kind: ChecklistKind = 'gst') =>
+    api.get<ChecklistItemDetail>(clientPath(kind, clientId, `/items/${id}`)),
+  initialize: (clientId: ClientRef, service_ids: string[], kind: ChecklistKind = 'gst') =>
+    api.post<{ items: ChecklistItem[]; summary: ChecklistSummary }>(clientPath(kind, clientId, '/initialize'), { service_ids }),
+  addItem: (clientId: ClientRef, input: ItemInput, kind: ChecklistKind = 'gst') =>
+    api.post<ChecklistItemDetail>(clientPath(kind, clientId, '/items'), input),
+  update: (clientId: ClientRef, id: string, patch: ItemPatch, kind: ChecklistKind = 'gst') =>
+    api.patch<ChecklistItemDetail>(clientPath(kind, clientId, `/items/${id}`), patch),
+  remove: (clientId: ClientRef, id: string, kind: ChecklistKind = 'gst') =>
+    api.delete<void>(clientPath(kind, clientId, `/items/${id}`)),
 };
 
 export const FREQUENCY_LABEL: Record<Frequency, string> = {

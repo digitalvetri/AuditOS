@@ -119,7 +119,7 @@ complianceRouter.patch('/forms/:code', handler(async (req, res) => {
 async function loadClient(clientId: string, organisationId: string) {
   const c = await prisma.client.findFirst({
     where: { id: clientId, organisationId, ...alive },
-    select: { id: true, companyName: true, clientCode: true, businessType: true, organisationId: true, gstProfile: { select: { registrationType: true, filingFrequency: true, active: true, deletedAt: true } } },
+    select: { id: true, companyName: true, clientCode: true, businessType: true, organisationId: true, gstProfiles: { where: { isMain: true }, take: 1, select: { registrationType: true, filingFrequency: true, active: true, deletedAt: true } } },
   })
   if (!c) throw ApiError.forbidden()
   return c
@@ -133,7 +133,8 @@ async function obligationsView(clientId: string, organisationId: string) {
   ])
   const byCode = new Map(forms.map((f) => [f.code, f]))
   const entity = entityTypeOf(client.businessType)
-  const gst = client.gstProfile && !client.gstProfile.deletedAt ? client.gstProfile : null
+  const main = client.gstProfiles[0]
+  const gst = main && !main.deletedAt ? main : null
   const active = new Set(obligations.map((o) => o.formCode))
   return {
     client: { id: client.id, name: client.companyName, client_code: client.clientCode, business_type: client.businessType, entity_type: entity },

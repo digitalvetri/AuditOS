@@ -108,7 +108,7 @@ async function loadCase(session: Session, scope: Scope, id: string, kind: Regist
     // can surface a `gst_profile_id` — that's what powers the portal-access
     // strip on the case header (§9-5). A client without a GST profile just
     // hides the strip.
-    include: { client: { include: { gstProfile: { select: { id: true } } } } },
+    include: { client: { include: { gstProfiles: { where: { isMain: true }, take: 1, select: { id: true } } } } },
   })
   if (!c) throw ApiError.notFound('Registration case not found.')
   await assertCanSeeClient(session, scope, c.clientId)
@@ -128,7 +128,7 @@ function mustCan(session: Session, perm: Parameters<typeof can>[1]) {
   if (!can(session, perm, 'self')) throw ApiError.forbidden()
 }
 
-type CaseRow = Prisma.PartnershipCaseGetPayload<{ include: { client: { include: { gstProfile: { select: { id: true } } } } } }>
+type CaseRow = Prisma.PartnershipCaseGetPayload<{ include: { client: { include: { gstProfiles: { where: { isMain: true }, take: 1, select: { id: true } } } } } }>
 
 function caseSummary(c: CaseRow, m: EmployeeLookup) {
   const done = c.status === 'COMPLETED'
@@ -143,7 +143,7 @@ function caseSummary(c: CaseRow, m: EmployeeLookup) {
       /** GST profile for this client, when one exists — surfaces the portal
        *  access strip on the case header (§9-5). Null for clients with no
        *  GST profile. */
-      gst_profile_id: c.client.gstProfile?.id ?? null,
+      gst_profile_id: c.client.gstProfiles[0]?.id ?? null,
     },
     status: c.status,
     stage: c.stage,
@@ -365,7 +365,7 @@ partnershipRouter.get('/cases', handler(async (req, res) => {
   const pageSize = Math.min(100, Math.max(1, Number(q.page_size) || 50))
   const where = { AND: and }
   const [rows, count] = await Promise.all([
-    prisma.partnershipCase.findMany({ where, include: { client: { include: { gstProfile: { select: { id: true } } } } }, orderBy, skip: (page - 1) * pageSize, take: pageSize }),
+    prisma.partnershipCase.findMany({ where, include: { client: { include: { gstProfiles: { where: { isMain: true }, take: 1, select: { id: true } } } } }, orderBy, skip: (page - 1) * pageSize, take: pageSize }),
     prisma.partnershipCase.count({ where }),
   ])
   const m = await employeeMap(rows.flatMap(caseEmployeeIds))

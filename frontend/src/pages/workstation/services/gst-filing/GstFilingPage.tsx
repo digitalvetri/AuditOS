@@ -61,6 +61,7 @@ export function GstFilingPage() {
   const { session } = useAuth();
   // Changing who does the work is a manager action (Partner / Admin tier,
   // who see every client); everyone else sees the name read-only.
+  const canManage = can(session?.role.code, 'workstation.gst.manage', 'self');
   const canAssign = can(session?.role.code, 'workstation.gst.manage', 'self')
     && can(session?.role.code, 'clients.view_all', 'organisation');
   const employees = useQuery({ queryKey: ['workstation', 'employees'], queryFn: workstationApi.assignableEmployees, enabled: canAssign });
@@ -109,11 +110,42 @@ export function GstFilingPage() {
         if (values.payment_date) body.payment_date = values.payment_date;
         if (values.challan_ref?.trim()) body.challan_ref = values.challan_ref.trim();
       }
-      return gstFilingApi.stage(v.row.period_id, v.kind, body);
+      return gstFilingApi.stage(v.row.period_id, v.kind, body).then(async () => {
+        // The return is filed; the acknowledgement follows. A failed upload
+        // does not undo the filing — it can be uploaded again from the row.
+        if (values.ack_file) {
+          try { await gstFilingApi.uploadAck(v.row.period_id, v.kind, values.ack_file); }
+          catch (e) { toast.push('error', `Filed, but the acknowledgement did not upload: ${errText(e)}`); }
+        }
+      });
     },
     onSuccess: () => { setFinish(null); refresh(); toast.push('success', 'Recorded as filed.'); },
     onError: (e) => setFinishError(errText(e)),
   });
+
+  const ackUpload = useMutation({
+    mutationFn: (v: { row: FilingBoardRow; kind: 'gstr1' | 'gstr3b'; file: File }) => gstFilingApi.uploadAck(v.row.period_id, v.kind, v.file),
+    onSuccess: () => { refresh(); toast.push('success', 'Acknowledgement uploaded.'); },
+    onError: (e) => toast.push('error', errText(e)),
+  });
+  const preview = async (row: FilingBoardRow, kind: 'gstr1' | 'gstr3b') => {
+    // Open the tab inside the click so a popup blocker allows it.
+    const win = window.open('about:blank', '_blank');
+    try {
+      const { url } = await gstFilingApi.ackLink(row.period_id, kind);
+      if (win) win.location.href = url; else window.location.href = url;
+    } catch (e) {
+      win?.close();
+      toast.push('error', errText(e));
+    }
+  };
+  const pickAck = (row: FilingBoardRow, kind: 'gstr1' | 'gstr3b') => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.pdf,.png,.jpg,.jpeg';
+    input.onchange = () => { const f = input.files?.[0]; if (f) ackUpload.mutate({ row, kind, file: f }); };
+    input.click();
+  };
 
   const pay = useMutation({
     mutationFn: (v: { row: FilingBoardRow; values: PaymentValues }) => gstApi.recordPayment(v.row.period_id, {
@@ -177,11 +209,23 @@ export function GstFilingPage() {
             {c.filed_at ? <span className="text-12 text-neutral-500">on {fmtDate(c.filed_at)}</span> : null}
             {kind === 'gstr3b' && c.net_payable_paise !== null ? <span className="text-12 text-neutral-600">Net payable {formatPaise(c.net_payable_paise)}</span> : null}
             {kind === 'gstr3b' && c.challan_ref ? <span className="text-12 font-mono text-neutral-500">Challan {c.challan_ref}</span> : null}
+            {/* The actions stay together on one line. */}
+            <span className="inline-flex items-center gap-2 whitespace-nowrap">
+            {c.has_ack
+              ? <Button size="sm" onClick={() => void preview(row, kind)}>Preview</Button>
+              : null}
+            {canManage ? (
+              <Button size="sm" disabled={ackUpload.isPending} onClick={() => pickAck(row, kind)}
+                title={c.has_ack ? 'Replace the acknowledgement' : 'Upload the acknowledgement'}>
+                {c.has_ack ? 'Replace file' : 'Upload'}
+              </Button>
+            ) : null}
             {paymentDue ? <Button size="sm" variant="primary" onClick={() => { setPayError(null); setPaying(row); }}>Record payment</Button> : null}
             <Button size="sm" disabled={reopen.isPending} onClick={async () => {
               if (!(await confirmAction('Reopen this return? It goes back to Not started so it can be corrected and filed again.', { action: 'Reopen', danger: true }))) return;
               reopen.mutate({ row, kind });
             }}>Reopen</Button>
+            </span>
           </>
         ) : (
           c.status === 'pending' || c.status === 'data_collection' || c.status === 'rework_required'
@@ -242,7 +286,7 @@ export function GstFilingPage() {
                   {rows.map((r) => (
                     <Row key={r.period_id}>
                       <Cell><input type="checkbox" aria-label={`Select ${r.client_name}`} checked={picked.has(r.period_id)} onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(r.period_id); else n.delete(r.period_id); return n; })} /></Cell>
-                      <Cell><Link className="font-medium text-neutral-900 hover:underline" to={`/workstation/clients/${r.client_id}`}>{r.client_name}</Link></Cell>
+                      <Cell><Link className="font-medium text-neutral-900 hover:underline" to={`/workstation/clients/${r.client_id}`}>{r.client_name}</Link>{r.branch_name ? <span className="ml-1.5 rounded-full bg-[#f1edff] px-2 py-0.5 text-11 text-primary">{r.branch_name}</span> : null}</Cell>
                       <Cell className="font-mono" muted>{r.gstin}</Cell>
                       <Cell muted>{assignCell(r)}</Cell>
                       <Cell muted>{day(r.gstr1?.due_date ?? null)}</Cell>
@@ -261,7 +305,7 @@ export function GstFilingPage() {
                     const c = tab === 'gstr1' ? r.gstr1 : r.gstr3b;
                     return (
                       <Row key={r.period_id}>
-                        <Cell><Link className="font-medium text-neutral-900 hover:underline" to={`/workstation/clients/${r.client_id}`}>{r.client_name}</Link><div className="text-11 font-mono text-neutral-500">{r.gstin}</div></Cell>
+                        <Cell><Link className="font-medium text-neutral-900 hover:underline" to={`/workstation/clients/${r.client_id}`}>{r.client_name}</Link>{r.branch_name ? <span className="ml-1.5 rounded-full bg-[#f1edff] px-2 py-0.5 text-11 text-primary">{r.branch_name}</span> : null}<div className="text-11 font-mono text-neutral-500">{r.gstin}</div></Cell>
                         <Cell>{r.data_status === 'received'
                           ? <button type="button" className="text-12 text-success" title="Mark as not received" onClick={() => data.mutate({ id: r.period_id, received: false })}>Received ✓</button>
                           : <button type="button" className="text-12 text-amber underline" onClick={() => data.mutate({ id: r.period_id, received: true })}>Pending — mark received</button>}</Cell>

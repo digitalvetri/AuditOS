@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ChevronRight, ExternalLink, FileText, Files, Folder, FolderOpen, RefreshCw, Upload, X,
+  ChevronRight, ExternalLink, FileText, Files, Folder, FolderOpen, Lock, RefreshCw, Upload, X,
 } from 'lucide-react';
 import { workstationApi } from '@/modules/workstation/api';
 import {
@@ -10,6 +10,7 @@ import {
 import type { ClientDocumentFolders, ClientFolder, ClientFolderItem } from '@/modules/workstation/types';
 import { Button } from '@/components/Button';
 import { StatusSelect } from './StatusSelect';
+import { RequestFolderAccessDialog } from './RequestFolderAccessDialog';
 import { RequestButtons, SendRequestDialog, needsRequest, type RequestChannel, type RequestTarget } from './SendRequestDialog';
 import { useToast } from '@/components/Toast';
 import { DocumentRowActions, RecentlyDeletedButton } from './DocumentActions';
@@ -104,6 +105,8 @@ export function ClientDocumentFolders({
       setMerging(false);
     }
   }
+  // Interns: the locked folder they clicked, to request access.
+  const [ask, setAsk] = useState<ClientFolder | null>(null);
   const askClient = (item: ClientFolderItem, channel: RequestChannel) =>
     setRequest({ channel, target: { documentId: item.document_id!, documentName: item.title, clientId } });
   const qc = useQueryClient();
@@ -257,12 +260,22 @@ export function ClientDocumentFolders({
           return (
             <FolderGrid
               data={data}
-              onOpen={setOpenKey}
+              onOpen={(key) => {
+                const f = data.folders.find((x) => x.key === key);
+                if (f?.locked) setAsk(f);
+                else setOpenKey(key);
+              }}
               onUpload={(f, files) => void uploadFiles(f, files)}
             />
           );
         }}
       </QueryState>
+
+      <RequestFolderAccessDialog
+        clientId={clientId}
+        folder={ask}
+        onClose={() => setAsk(null)}
+      />
 
       <SendRequestDialog
         target={request?.target ?? null}
@@ -346,21 +359,32 @@ function FolderGrid({
                   type="button"
                   onClick={() => onOpen(f.key)}
                   className={`w-full flex items-center gap-3 px-3 py-3 pr-10 border text-left transition-colors ${
-                    f.count > 0
+                    f.count > 0 || f.locked
                       ? 'border-neutral-200 hover:border-gold hover:bg-neutral-50'
                       : 'border-dashed border-neutral-200 hover:bg-neutral-50'
                   }`}
                 >
-                  {f.count > 0
-                    ? <FolderOpen size={22} className="text-gold shrink-0" />
-                    : <Folder size={22} className="text-neutral-300 shrink-0" />}
+                  {f.locked
+                    ? <Lock size={20} className="text-neutral-400 shrink-0" />
+                    : f.count > 0
+                      ? <FolderOpen size={22} className="text-gold shrink-0" />
+                      : <Folder size={22} className="text-neutral-300 shrink-0" />}
                   <span className="min-w-0">
-                    <span className={`block text-13 font-medium truncate ${f.count > 0 ? 'text-neutral-900' : 'text-neutral-500'}`}>
+                    <span className={`block text-13 font-medium truncate ${f.count > 0 || f.locked ? 'text-neutral-900' : 'text-neutral-500'}`}>
                       {f.label}
                     </span>
-                    <span className="block text-11 text-neutral-500">
-                      {f.count === 1 ? '1 document' : `${f.count} documents`}
-                    </span>
+                    {f.locked ? (
+                      <span className={`block text-11 ${f.access === 'pending' ? 'text-amber-700' : f.access === 'rejected' || f.access === 'revoked' ? 'text-red-700' : 'text-primary'}`}>
+                        {f.access === 'pending' ? 'Requested · waiting for Admin'
+                          : f.access === 'rejected' ? 'Rejected · Request again'
+                          : f.access === 'revoked' ? 'Access turned off · Request again'
+                          : 'Locked · Request access'}
+                      </span>
+                    ) : (
+                      <span className="block text-11 text-neutral-500">
+                        {f.count === 1 ? '1 document' : `${f.count} documents`}
+                      </span>
+                    )}
                   </span>
                 </button>
                 {f.can_upload ? (

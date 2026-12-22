@@ -19,6 +19,7 @@ import { DeactivateButton } from '@/modules/employees/DeactivateButton';
 import { ArticledTrainingTab } from '@/modules/employees/ArticledTrainingTab';
 import { ActivityTab } from '@/modules/employees/ActivityTab';
 import { PageAccessTab } from '@/modules/employees/PageAccessTab';
+import { FolderAccessManager } from '@/modules/workstation/documents/FolderAccessManager';
 import { RecordsTable } from '@/modules/attendance/RecordsTable';
 import { BalancesCard } from '@/modules/leave/BalancesCard';
 import { DocumentsTable } from '@/modules/documents/DocumentsTable';
@@ -54,7 +55,7 @@ function EmployeeStatusChip({ status }: { status: string }) {
   return <HeaderTag tone={tone}>● {status.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase())}</HeaderTag>;
 }
 
-type Tab = 'overview' | 'attendance' | 'leave' | 'payroll' | 'expenses' | 'documents' | 'training' | 'activity' | 'access';
+type Tab = 'overview' | 'attendance' | 'leave' | 'payroll' | 'expenses' | 'documents' | 'training' | 'activity' | 'access' | 'folders';
 
 interface Props {
   /** When set, ignore :id from URL and use this instead. Used by /me/profile. */
@@ -121,6 +122,9 @@ export function EmployeeDetailPage({ fixedId }: Props) {
     { id: 'access', label: 'Page access', show: full && !isOwn && !!refs.role && can(session?.role.code, 'settings.manage', 'organisation')
       // Only the Super Admin manages the Super Admin's login.
       && (refs.role.code !== 'md' || session?.role.code === 'md') },
+    // Interns ask for each client folder; Admins approve or turn it off here.
+    { id: 'folders', label: 'Folder access', show: full && refs.role?.code === 'intern'
+      && (session?.role.code === 'md' || session?.role.code === 'hr_admin') },
   ];
 
   return (
@@ -193,6 +197,7 @@ export function EmployeeDetailPage({ fixedId }: Props) {
       ) : null}
       {tab === 'activity' && full ? <ActivityTab employeeId={emp.id} /> : null}
       {tab === 'access' && full ? <PageAccessTab employeeId={emp.id} employeeName={emp.full_name} /> : null}
+      {tab === 'folders' && full ? <FolderAccessManager employeeId={emp.id} employeeName={emp.full_name} /> : null}
 
       {full ? (
         <>

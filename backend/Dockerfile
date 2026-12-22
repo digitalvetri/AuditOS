@@ -44,7 +44,9 @@ ENV NODE_ENV=development
 # names those 23 tables only and is a no-op once they are gone.
 # Then the client-books money columns are widened int4 -> int8 (safe-push
 # refuses type changes by design); idempotent, a no-op once they are bigint.
-CMD ["sh", "-c", "npx prisma db execute --schema prisma/schema.prisma --file prisma/sql/drop-legacy-books.postgresql.sql && npx prisma db execute --schema prisma/schema.prisma --file prisma/sql/widen-paise-bigint.postgresql.sql && npx tsx prisma/safe-push.ts && npx tsx prisma/seed.ts && npx tsx prisma/setup-owners.ts"]
+# Then the GST-branch rule changes (two one-per-client unique indexes dropped;
+# no rows removed); idempotent.
+CMD ["sh", "-c", "npx prisma db execute --schema prisma/schema.prisma --file prisma/sql/drop-legacy-books.postgresql.sql && npx prisma db execute --schema prisma/schema.prisma --file prisma/sql/widen-paise-bigint.postgresql.sql && npx prisma db execute --schema prisma/schema.prisma --file prisma/sql/gst-branches.postgresql.sql && npx tsx prisma/safe-push.ts && npx tsx prisma/seed.ts && npx tsx prisma/setup-owners.ts"]
 
 # ── Runtime ───────────────────────────────────────────────────────────────
 FROM base AS runtime

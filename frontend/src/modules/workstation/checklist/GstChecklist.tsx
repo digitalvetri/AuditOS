@@ -9,7 +9,7 @@ import { Button } from '@/components/Button';
 import { fmtDate, fmtDateTime } from '@/lib/format';
 import { can } from '@/platform/rbac/can';
 import { useAuth } from '@/platform/auth/AuthContext';
-import {
+import { type ClientRef,
   checklistApi, FREQUENCIES, FREQUENCY_LABEL, STORED_STATUSES,
   type ChecklistItem, type Frequency, type ItemPatch, type MasterService, type StoredStatus,
 } from './api';
@@ -26,7 +26,12 @@ import {
  * `kind` is fixed to 'gst' — the API and tables are already general, so a TDS
  * checklist later is this component with a different kind.
  */
-export function GstChecklist({ clientId, clientName }: { clientId: string; clientName: string }) {
+export function GstChecklist({ clientId: id, clientName, branchId }: {
+  clientId: string; clientName: string;
+  /** A GST branch's profile id: that branch's own checklist. Absent = the main one. */
+  branchId?: string | null;
+}) {
+  const clientId: ClientRef = branchId ? { id, branch: branchId } : id;
   const { session } = useAuth();
   const canManage = can(session?.role.code, 'workstation.gst.manage', 'self');
   const qc = useQueryClient();
@@ -314,7 +319,7 @@ function Dashboard({ summary }: { summary: import('./api').ChecklistSummary }) {
 const COMMON = new Set(['registration', 'return-filing', 'annual-return', 'amendment', 'lut-filing']);
 
 function InitializeModal({ open, onClose, clientId, services, onDone }: {
-  open: boolean; onClose: () => void; clientId: string; services: MasterService[]; onDone: () => void;
+  open: boolean; onClose: () => void; clientId: ClientRef; services: MasterService[]; onDone: () => void;
 }) {
   const [picked, setPicked] = useState<Set<string> | null>(null);
   const chosen = picked ?? new Set(services.filter((s) => s.slug && COMMON.has(s.slug)).map((s) => s.id));
@@ -372,7 +377,7 @@ function InitializeModal({ open, onClose, clientId, services, onDone }: {
 // ── §5 Add a master service ───────────────────────────────────────────────
 
 function AddServiceModal({ open, onClose, clientId, services, already, onDone }: {
-  open: boolean; onClose: () => void; clientId: string; services: MasterService[];
+  open: boolean; onClose: () => void; clientId: ClientRef; services: MasterService[];
   already: Set<string>; onDone: () => void;
 }) {
   const [q, setQ] = useState('');
@@ -428,7 +433,7 @@ function AddServiceModal({ open, onClose, clientId, services, already, onDone }:
 // ── §6 Custom item ────────────────────────────────────────────────────────
 
 function CustomItemModal({ open, onClose, clientId, categories, onDone }: {
-  open: boolean; onClose: () => void; clientId: string;
+  open: boolean; onClose: () => void; clientId: ClientRef;
   categories: { id: string; name: string }[]; onDone: () => void;
 }) {
   const [form, setForm] = useState({
@@ -554,7 +559,7 @@ function AddCategoryModal({ open, onClose, onDone }: { open: boolean; onClose: (
 // ── §11 Item detail ───────────────────────────────────────────────────────
 
 function ItemDetailModal({ clientId, clientName, itemId, canManage, categories, onClose, onDone }: {
-  clientId: string; clientName: string; itemId: string; canManage: boolean;
+  clientId: ClientRef; clientName: string; itemId: string; canManage: boolean;
   categories: { id: string; name: string }[]; onClose: () => void; onDone: () => void;
 }) {
   const q = useQuery({

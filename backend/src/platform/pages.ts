@@ -51,6 +51,10 @@ export const PAGES: PageDef[] = [
   { key: 'leads', block: 'lead_client', perms: ['workstation.lead.'] },
   { key: 'follow_ups', block: 'lead_client', api: ['/api/follow-ups'], grant: ['workstation.followup.'] },
   { key: 'documents', block: 'lead_client', perms: ['workstation.document.'] },
+  // Admins' list of interns' folder requests. Menu only: the intern's own
+  // request (POST /api/folder-access/request) must keep working, and the
+  // approve/reject routes are Admin-only already. Never handed to other roles.
+  { key: 'folder_access', block: 'lead_client', grantable: false },
   { key: 'calendar', block: 'lead_client', grant: ['workstation.followup.read'] },
   // Office files
   { key: 'quotations', block: 'office_files', perms: ['workstation.quotation.'] },

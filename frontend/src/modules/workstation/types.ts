@@ -362,10 +362,27 @@ export interface GstFiling extends Auditable {
   remarks: string | null;
 }
 
+/** One GST registration of a client: the main one, or a branch. */
+export interface GstBranch {
+  id: string;
+  gstin: string;
+  is_main: boolean;
+  branch_name: string | null;
+  state: string | null;
+  filing_frequency: string;
+  active: boolean;
+}
+
 export interface GstProfile extends Auditable {
   id: string;
   client_id: string;
   gstin: string;
+  is_main: boolean;
+  branch_name: string | null;
+  state: string | null;
+  active: boolean;
+  /** Every GST registration of the client, main first — for the branch switch. */
+  branches: GstBranch[];
   registration_status: string;
   filing_frequency: string;
   registration_date: string | null;
@@ -573,6 +590,10 @@ export interface ClientFolder {
   /** The caller may upload files into this folder. */
   can_upload: boolean;
   items: ClientFolderItem[];
+  /** Interns only: locked until an Admin approves their request. */
+  locked?: boolean;
+  /** Interns only: their request's state for this folder. */
+  access?: 'pending' | 'approved' | 'rejected' | 'revoked' | null;
 }
 
 export interface ClientDocumentFolders {

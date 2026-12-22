@@ -90,7 +90,7 @@ describe('a GST Filing service with no assignee', () => {
   it('enrols with a null profile assignee; jobs, the board and the serializers cope', async () => {
     const { c } = await unassignedClient(ownerId)
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect(p).toMatchObject({ active: true, assignedEmployeeId: null })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, '2026-09')
     expect(periodId).toBeTruthy()
@@ -118,20 +118,20 @@ describe('a GST Filing service with no assignee', () => {
     // 1. Assigned by hand on the profile while the service has nobody.
     const a = await unassignedClient(ownerId)
     await syncGstEnrolment(prisma, { clientId: a.c.id })
-    const pa = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: a.c.id } })
+    const pa = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: a.c.id, isMain: true } })
     expect((await api(`/api/gst/clients/${pa.id}`, mdCookie, { method: 'PATCH', body: { assigned_employee_id: senior.id } })).status).toBe(200)
     await syncGstEnrolment(prisma, { clientId: a.c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: a.c.id } })).assignedEmployeeId).toBe(senior.id)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: a.c.id, isMain: true } })).assignedEmployeeId).toBe(senior.id)
 
     // 2. The service had an assignee, then lost it: the profile keeps them.
     const b = await unassignedClient(ownerId)
     await prisma.clientService.update({ where: { id: b.cs.id }, data: { assignedEmployeeId: senior.id } })
     await syncGstEnrolment(prisma, { clientId: b.c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: b.c.id } })).assignedEmployeeId).toBe(senior.id)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: b.c.id, isMain: true } })).assignedEmployeeId).toBe(senior.id)
     await prisma.clientService.update({ where: { id: b.cs.id }, data: { assignedEmployeeId: null } })
     await syncGstEnrolment(prisma, { clientId: b.c.id })
     await syncGstEnrolment(prisma, { clientId: b.c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: b.c.id } })).assignedEmployeeId).toBe(senior.id)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: b.c.id, isMain: true } })).assignedEmployeeId).toBe(senior.id)
   })
 })
 
@@ -140,7 +140,7 @@ describe('Assign on the GST Filing page (PATCH /api/gst/clients/:id)', () => {
     const assoc = await login('employee')
     const { c } = await unassignedClient(ownerId)
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, '2026-09')
 
     // Before: the Associate has no link to the client.
@@ -173,7 +173,7 @@ describe('Assign on the GST Filing page (PATCH /api/gst/clients/:id)', () => {
     const handPicked = await employee('Hand')
     const { c } = await unassignedClient(ownerId)
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, '2026-08')
     await prisma.gstCompliancePeriod.update({ where: { id: periodId! }, data: { assignedEmployeeId: handPicked.id } })
     expect((await api(`/api/gst/clients/${p.id}`, mdCookie, { method: 'PATCH', body: { assigned_employee_id: assoc.id } })).status).toBe(200)
@@ -188,7 +188,7 @@ describe('due alerts on an unassigned GST client go to the Partner tier', () => 
     const assoc = await login('employee')
     const { c } = await unassignedClient(ownerId)
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     await ensurePeriodJobs(prisma, p.id, '2026-09')
     await sendGstReminders(prisma, { today: '2026-10-12' })
     const key = `gst:${c.id}:GSTR1:2026-09:overdue`
@@ -212,7 +212,7 @@ describe('changing who does a client\'s GST work is a manager action', () => {
     // The Associate manages the client, so they see it (this is a 403, not a 404).
     const { c } = await unassignedClient(assoc.emp.id)
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect((await api(`/api/clients/${c.id}`, assoc.cookie)).status).toBe(200)
 
     const assign = await api(`/api/gst/clients/${p.id}`, assoc.cookie, { method: 'PATCH', body: { assigned_employee_id: assoc.emp.id } })

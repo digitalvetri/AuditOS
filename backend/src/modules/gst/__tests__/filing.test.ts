@@ -46,7 +46,7 @@ export async function gstClient(opts: { gstin?: string | null; withService?: boo
   }
   if (opts.frequency === 'quarterly') {
     await syncGstEnrolment(prisma, { clientId: client.id })
-    await prisma.gstProfile.update({ where: { clientId: client.id }, data: { filingFrequency: 'quarterly' } })
+    await prisma.gstProfile.updateMany({ where: { clientId: client.id }, data: { filingFrequency: 'quarterly' } })
   }
   return client
 }
@@ -66,7 +66,7 @@ describe('syncGstEnrolment', () => {
   it('enrols a GST Filing client with a GSTIN, assigned to the service staff', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect(p).toMatchObject({ gstin: '27AAPFU0939F1ZV', assignedEmployeeId: empId, active: true, filingFrequency: 'monthly' })
   })
   it('does not enrol without a GSTIN, without the service, or when on hold', async () => {
@@ -79,11 +79,11 @@ describe('syncGstEnrolment', () => {
   it('deactivates the profile when the service is removed, and keeps past periods', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     await ensurePeriodJobs(prisma, p.id, '2026-09')
     await prisma.clientService.updateMany({ where: { clientId: c.id }, data: { deletedAt: new Date() } })
     await syncGstEnrolment(prisma, { clientId: c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).active).toBe(false)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).active).toBe(false)
     expect(await prisma.gstCompliancePeriod.count({ where: { gstProfileId: p.id } })).toBe(1)
   })
   it('deactivates when the service goes on hold', async () => {
@@ -91,14 +91,14 @@ describe('syncGstEnrolment', () => {
     await syncGstEnrolment(prisma, { clientId: c.id })
     await prisma.clientService.updateMany({ where: { clientId: c.id }, data: { status: 'on_hold' } })
     await syncGstEnrolment(prisma, { clientId: c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).active).toBe(false)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).active).toBe(false)
   })
   it('deactivates when the client GSTIN is cleared', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
     await prisma.client.update({ where: { id: c.id }, data: { gstin: null } })
     await syncGstEnrolment(prisma, { clientId: c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).active).toBe(false)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).active).toBe(false)
   })
   it('reactivates with the new service assignee', async () => {
     const c = await gstClient()
@@ -111,7 +111,7 @@ describe('syncGstEnrolment', () => {
     })
     await prisma.clientService.create({ data: { clientId: c.id, serviceId, assignedEmployeeId: other.id, status: 'not_started' } })
     await syncGstEnrolment(prisma, { clientId: c.id })
-    expect(await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).toMatchObject({ active: true, assignedEmployeeId: other.id })
+    expect(await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).toMatchObject({ active: true, assignedEmployeeId: other.id })
   })
   it('takes the assignee from the newest active service row', async () => {
     const ws = (await prisma.workSchedule.findFirstOrThrow()).id
@@ -124,14 +124,14 @@ describe('syncGstEnrolment', () => {
     await prisma.clientService.create({ data: { clientId: c.id, serviceId, assignedEmployeeId: newer, status: 'in_progress', createdAt: new Date('2026-02-01T00:00:00Z') } })
     await prisma.clientService.create({ data: { clientId: c.id, serviceId, assignedEmployeeId: done, status: 'completed', createdAt: new Date('2026-03-01T00:00:00Z') } })
     await syncGstEnrolment(prisma, { clientId: c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).assignedEmployeeId).toBe(newer)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).assignedEmployeeId).toBe(newer)
   })
   it('leaves a hand-added GST profile alone when the client has no GST Filing service', async () => {
     const c = await gstClient({ withService: false })
     await prisma.gstProfile.create({ data: { clientId: c.id, gstin: '27AAPFU0939F1ZV', assignedEmployeeId: empId, active: true } })
     await syncGstEnrolment(prisma, { clientId: c.id })
     await syncGstEnrolment(prisma)
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).active).toBe(true)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).active).toBe(true)
   })
   it('does not mass-deactivate when the GST_FILING service is soft-deleted', async () => {
     const c = await gstClient()
@@ -139,7 +139,7 @@ describe('syncGstEnrolment', () => {
     await prisma.service.update({ where: { id: serviceId }, data: { deletedAt: new Date() } })
     try {
       expect(await syncGstEnrolment(prisma)).toEqual({ enrolled: 0, deactivated: 0 })
-      expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).active).toBe(true)
+      expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).active).toBe(true)
     } finally {
       await prisma.service.update({ where: { id: serviceId }, data: { deletedAt: null } })
     }
@@ -150,7 +150,7 @@ describe('ensurePeriodJobs / generateGstFilingJobs', () => {
   it('creates one GSTR-1 and one GSTR-3B with due dates, and is idempotent', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const first = await ensurePeriodJobs(prisma, p.id, '2026-10')
     const again = await ensurePeriodJobs(prisma, p.id, '2026-10')
     expect(first.created).toBe(2)
@@ -164,7 +164,7 @@ describe('ensurePeriodJobs / generateGstFilingJobs', () => {
   it('opens a portal data request for a period whose GSTR-1 is still to come', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, futurePeriod())
     const period = await prisma.gstCompliancePeriod.findUniqueOrThrow({ where: { id: periodId! } })
     const doc = await prisma.clientDocument.findUniqueOrThrow({ where: { id: period.dataRequestDocId! } })
@@ -173,27 +173,28 @@ describe('ensurePeriodJobs / generateGstFilingJobs', () => {
   it('opens no data request once the period\'s GSTR-1 due date has passed', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, '2026-01')
     expect((await prisma.gstCompliancePeriod.findUniqueOrThrow({ where: { id: periodId! } })).dataRequestDocId).toBeNull()
     expect(await prisma.clientDocument.count({ where: { clientId: c.id } })).toBe(0)
   })
   it('gives a quarterly filer jobs only for a quarter-end month', async () => {
     const c = await gstClient({ frequency: 'quarterly' })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect((await ensurePeriodJobs(prisma, p.id, '2026-10')).created).toBe(0)
     expect((await ensurePeriodJobs(prisma, p.id, '2026-09')).created).toBe(2)
   })
   it('gives a composition dealer nothing', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.update({ where: { clientId: c.id }, data: { registrationType: 'composition' } })
+    await prisma.gstProfile.updateMany({ where: { clientId: c.id }, data: { registrationType: 'composition' } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect((await ensurePeriodJobs(prisma, p.id, '2026-10')).created).toBe(0)
   })
   it('creates exactly one data-request document across repeated runs', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     await ensurePeriodJobs(prisma, p.id, futurePeriod())
     await ensurePeriodJobs(prisma, p.id, futurePeriod())
     expect(await prisma.clientDocument.count({ where: { clientId: c.id, name: futureName() } })).toBe(1)
@@ -201,7 +202,7 @@ describe('ensurePeriodJobs / generateGstFilingJobs', () => {
   it('refreshClientGst enrols the client and creates last month\'s two filings', async () => {
     const c = await gstClient()
     await refreshClientGst(prisma, c.id, null)
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect(p.active).toBe(true)
     expect(await prisma.gstFiling.count({ where: { gstProfileId: p.id, period: previousPeriod(istToday()) } })).toBe(2)
   })
@@ -209,7 +210,7 @@ describe('ensurePeriodJobs / generateGstFilingJobs', () => {
     const c = await gstClient()
     const r = await generateGstFilingJobs(prisma, '2026-11-01')
     expect(r.filings).toBeGreaterThanOrEqual(2)
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect(await prisma.gstFiling.count({ where: { gstProfileId: p.id, period: '2026-10' } })).toBe(2)
   })
 })
@@ -240,7 +241,7 @@ describe('adding the GST Filing service through the API', () => {
     const c = await gstClient({ withService: false })
     const r = await api(`/api/clients/${c.id}/services`, { method: 'POST', body: { service_id: serviceId, assigned_employee_id: empId } })
     expect(r.status).toBe(201)
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     expect(await prisma.gstFiling.count({ where: { gstProfileId: p.id } })).toBe(2)
   })
 })
@@ -268,7 +269,7 @@ describe('data received', () => {
   async function openPeriod() {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, futurePeriod())
     return prisma.gstCompliancePeriod.findUniqueOrThrow({ where: { id: periodId! } })
   }
@@ -315,6 +316,121 @@ describe('data received', () => {
     expect(r.status).toBe(400)
     expect(JSON.stringify(r.body)).toContain('between 1 and 50')
   })
+  it('stores the acknowledgement in GST Returns, links it to the return, and opens it', async () => {
+    const period = await openPeriod()
+    expect((await api(`/api/gst/periods/${period.id}/stages/gstr1/ack`)).status).toBe(404)
+    const send = async (name: string) => {
+      const form = new FormData()
+      form.append('file', new Blob([Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n')], { type: 'application/pdf' }), name)
+      const r = await fetch(`${base}/api/gst/periods/${period.id}/stages/gstr1/ack`, { method: 'POST', headers: { Cookie: cookie }, body: form })
+      return { status: r.status, body: ((await r.json()) as { data: { document_id: string; version: number } }).data }
+    }
+    const up = await send('ack.pdf')
+    expect(up.status, JSON.stringify(up.body)).toBe(201)
+    const filing = await prisma.gstFiling.findFirstOrThrow({ where: { compliancePeriodId: period.id, returnType: 'GSTR-1' } })
+    expect(filing.ackDocumentId).toBe(up.body.document_id)
+    const doc = await prisma.clientDocument.findUniqueOrThrow({ where: { id: up.body.document_id }, include: { category: true } })
+    expect(doc.category.name).toBe('GST Returns')
+    // Again: a new version of the same document.
+    const again = await send('ack-2.pdf')
+    expect(again.body).toMatchObject({ document_id: up.body.document_id, version: 2 })
+    const link = await api(`/api/gst/periods/${period.id}/stages/gstr1/ack`)
+    expect(link.status).toBe(200)
+    expect(link.body.url).toContain('/api/workstation-documents/')
+    const opened = await fetch(`${base}${new URL(link.body.url, base).pathname}${new URL(link.body.url, base).search}`)
+    expect(opened.status).toBe(200)
+    const board = await api(`/api/gst/filing-board?period=${period.period}`)
+    expect(board.body.rows.find((r: { period_id: string }) => r.period_id === period.id).gstr1.has_ack).toBe(true)
+  })
+  it('a client can have GST branches: each GSTIN is filed on its own row, and the switch lists them', async () => {
+    const c = await gstClient()
+    await syncGstEnrolment(prisma, { clientId: c.id })
+    const last = previousPeriod(istToday())
+    const mainProfile = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
+    await ensurePeriodJobs(prisma, mainProfile.id, last)
+    // No branch before the main registration exists.
+    const bare = await gstClient({ gstin: null })
+    expect((await api(`/api/clients/${bare.id}/gst/branches`, { method: 'POST', body: { branch_name: 'X', gstin: '29AAPFU0939F1ZV' } })).status).toBe(400)
+    // Bad GSTIN, then a good one.
+    const bad = await api(`/api/clients/${c.id}/gst/branches`, { method: 'POST', body: { branch_name: 'Bengaluru', gstin: 'NOPE' } })
+    expect(bad.status).toBe(400)
+    const add = await api(`/api/clients/${c.id}/gst/branches`, { method: 'POST', body: { branch_name: 'Bengaluru', gstin: '29aapfu0939f1zv', state: 'Karnataka', filing_frequency: 'monthly' } })
+    expect(add.status, JSON.stringify(add.body)).toBe(201)
+    expect(add.body).toMatchObject({ gstin: '29AAPFU0939F1ZV', is_main: false, branch_name: 'Bengaluru' })
+    // Same GSTIN twice is refused.
+    expect((await api(`/api/clients/${c.id}/gst/branches`, { method: 'POST', body: { branch_name: 'Again', gstin: '29AAPFU0939F1ZV' } })).status).toBe(409)
+
+    // The switch: main first, then the branch; picking the branch shows it.
+    const main = await api(`/api/clients/${c.id}/gst`)
+    expect(main.body).toMatchObject({ gstin: '27AAPFU0939F1ZV', is_main: true })
+    expect(main.body.branches.map((b: { gstin: string }) => b.gstin)).toEqual(['27AAPFU0939F1ZV', '29AAPFU0939F1ZV'])
+    const branch = await api(`/api/clients/${c.id}/gst?gst_profile_id=${add.body.id}`)
+    expect(branch.body).toMatchObject({ id: add.body.id, gstin: '29AAPFU0939F1ZV', state: 'Karnataka' })
+
+    // GST Filing: two rows for the client, the branch tagged.
+    const board = await api(`/api/gst/filing-board?period=${last}`)
+    const rows = board.body.rows.filter((r: { client_id: string }) => r.client_id === c.id)
+    expect(rows.map((r: { gstin: string; branch_name: string | null }) => [r.gstin, r.branch_name])).toEqual([
+      ['27AAPFU0939F1ZV', null], ['29AAPFU0939F1ZV', 'Bengaluru'],
+    ])
+    expect(rows[1].gstr1).not.toBeNull()
+
+    // The nightly sync keeps the main one on the client's GSTIN and leaves the branch alone.
+    await syncGstEnrolment(prisma, { clientId: c.id })
+    expect((await prisma.gstProfile.findMany({ where: { clientId: c.id, active: true } })).length).toBe(2)
+
+    // Never mixed: a GSTIN already used by another client is refused.
+    const other = await gstClient({ gstin: '24AAPFU0939F1ZV' })
+    expect((await api(`/api/clients/${c.id}/gst/branches`, { method: 'POST', body: { branch_name: 'Gujarat', gstin: '24AAPFU0939F1ZV' } })).status).toBe(409)
+    expect(other.id).toBeTruthy()
+
+    // Never mixed: the acknowledgement file names the branch and its GSTIN.
+    const branchPeriod = await prisma.gstCompliancePeriod.findFirstOrThrow({ where: { gstProfileId: add.body.id, period: last } })
+    await prisma.gstFiling.updateMany({ where: { compliancePeriodId: branchPeriod.id, returnType: 'GSTR-1' }, data: { status: 'filed', arn: 'AA2911260000001', filedAt: new Date() } })
+    const form = new FormData()
+    form.append('file', new Blob([Buffer.from('%PDF-1.4\n%%EOF\n')], { type: 'application/pdf' }), 'ack.pdf')
+    const up = await fetch(`${base}/api/gst/periods/${branchPeriod.id}/stages/gstr1/ack`, { method: 'POST', headers: { Cookie: cookie }, body: form })
+    expect(up.status).toBe(201)
+    const ackDoc = await prisma.clientDocument.findFirstOrThrow({ where: { id: ((await up.json()) as { data: { document_id: string } }).data.document_id } })
+    expect(ackDoc.name).toContain('Bengaluru (29AAPFU0939F1ZV)')
+
+    // Never mixed: each branch has its own GST checklist.
+    const catalog = await api('/api/checklists/gst/catalog')
+    const svc = catalog.body.services[0].id
+    expect((await api(`/api/checklists/gst/clients/${c.id}/initialize?gst_profile_id=${add.body.id}`, { method: 'POST', body: { service_ids: [svc] } })).status).toBe(201)
+    expect((await api(`/api/checklists/gst/clients/${c.id}?gst_profile_id=${add.body.id}`)).body.items).toHaveLength(1)
+    expect((await api(`/api/checklists/gst/clients/${c.id}`)).body.items).toHaveLength(0)
+    // The same service can be on the main checklist too, separately.
+    expect((await api(`/api/checklists/gst/clients/${c.id}/initialize`, { method: 'POST', body: { service_ids: [svc] } })).status).toBe(201)
+    expect((await api(`/api/checklists/gst/clients/${c.id}`)).body.items).toHaveLength(1)
+    // Another client's branch id is refused.
+    expect((await api(`/api/checklists/gst/clients/${other.id}?gst_profile_id=${add.body.id}`)).status).toBe(404)
+
+    // Never mixed: the GST client view shows the chosen branch, without the main one's returns.
+    const view = await api(`/api/gst/client-view/${c.id}?gst_profile_id=${add.body.id}`)
+    expect(view.body.gst_profile).toMatchObject({ gstin: '29AAPFU0939F1ZV', is_main: false })
+    expect(view.body.client.name).toContain('Bengaluru')
+    expect((await api(`/api/gst/client-view/${c.id}`)).body.gst_profile.gstin).toBe('27AAPFU0939F1ZV')
+
+    // Never mixed: reminders list the branch under its own name and key.
+    const upcoming = await computeUpcoming(prisma, { today: istToday(), clientIdFilter: [c.id] })
+    const names = new Set(upcoming.map((u) => u.clientName))
+    const keys = upcoming.map((u) => u.key)
+    expect(new Set(keys).size).toBe(keys.length)
+    // Each item's name matches its own GSTIN: a branch item is never shown under the main name.
+    for (const u of upcoming) {
+      if (u.gstin === '29AAPFU0939F1ZV') expect(u.clientName).toContain('Bengaluru (29AAPFU0939F1ZV)')
+      else expect(u.clientName).not.toContain('Bengaluru')
+    }
+    expect(names.size).toBeGreaterThan(0)
+
+    // Switch the branch off: it leaves the board; the main one cannot be switched off here.
+    expect((await api(`/api/clients/${c.id}/gst/branches/${main.body.id}`, { method: 'PATCH', body: { active: false } })).status).toBe(400)
+    const off = await api(`/api/clients/${c.id}/gst/branches/${add.body.id}`, { method: 'PATCH', body: { active: false, branch_name: 'Bengaluru office' } })
+    expect(off.body).toMatchObject({ active: false, branch_name: 'Bengaluru office' })
+    const after = await api(`/api/gst/filing-board?period=${last}`)
+    expect(after.body.rows.filter((r: { client_id: string }) => r.client_id === c.id)).toHaveLength(1)
+  })
 })
 
 describe('dataReminderBody', () => {
@@ -348,7 +464,7 @@ describe('GET /api/gst/filing-board', () => {
   it('drops a client that left the GST Filing service', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     await ensurePeriodJobs(prisma, p.id, '2026-10')
     expect((await api('/api/gst/filing-board?period=2026-10')).body.rows.some((x: any) => x.client_id === c.id)).toBe(true)
     await prisma.clientService.updateMany({ where: { clientId: c.id }, data: { deletedAt: new Date() } })
@@ -359,7 +475,7 @@ describe('GET /api/gst/filing-board', () => {
     const period = '2025-05'
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     await ensurePeriodJobs(prisma, p.id, period)
     const derived = (b: any) => {
       const cells = b.rows.flatMap((r: any) => [r.gstr1, r.gstr3b]).filter(Boolean)
@@ -385,7 +501,7 @@ describe('POST /api/gst/periods/:id/payment — record a GSTR-3B payment later',
   async function filed3b(data: Record<string, unknown>) {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, '2026-09')
     await prisma.gstFiling.updateMany({ where: { gstProfileId: p.id, period: '2026-09', returnType: 'GSTR-3B' }, data: { arn: 'AA9', ...data } })
     const read = () => prisma.gstFiling.findFirstOrThrow({ where: { gstProfileId: p.id, period: '2026-09', returnType: 'GSTR-3B' } })
@@ -433,7 +549,7 @@ describe('bell reminders and compliance calendar follow GST Filing', () => {
   async function enrolled(period = '2026-09') {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, period)
     return { c, p, periodId: periodId! }
   }
@@ -474,7 +590,7 @@ describe('POST /api/gst/periods/:id/stages — dates and payment fields', () => 
   async function period() {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const { periodId } = await ensurePeriodJobs(prisma, p.id, '2026-09')
     const read = (rt: string) => prisma.gstFiling.findFirstOrThrow({ where: { gstProfileId: p.id, period: '2026-09', returnType: rt } })
     return { periodId: periodId!, read }
@@ -507,16 +623,16 @@ describe('the nightly sync respects edits made on the GST profile', () => {
   it('a profile paused by hand stays paused; a reassignment on the profile stays', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     const senior = await other()
     expect((await api(`/api/gst/clients/${p.id}`, { method: 'PATCH', body: { active: false, assigned_employee_id: senior } })).status).toBe(200)
     await generateGstFilingJobs(prisma, '2026-11-05')
-    expect(await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).toMatchObject({ active: false, assignedEmployeeId: senior })
+    expect(await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).toMatchObject({ active: false, assignedEmployeeId: senior })
     expect(await prisma.gstFiling.count({ where: { gstProfileId: p.id, period: '2026-10' } })).toBe(0)
     // Switched back on by hand: the sync keeps it on and still leaves the assignee alone.
     expect((await api(`/api/gst/clients/${p.id}`, { method: 'PATCH', body: { active: true } })).status).toBe(200)
     await syncGstEnrolment(prisma, { clientId: c.id })
-    expect(await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).toMatchObject({ active: true, assignedEmployeeId: senior })
+    expect(await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).toMatchObject({ active: true, assignedEmployeeId: senior })
   })
   it('a change on the service row still flows to the profile', async () => {
     const c = await gstClient()
@@ -524,7 +640,7 @@ describe('the nightly sync respects edits made on the GST profile', () => {
     const senior = await other()
     await prisma.clientService.updateMany({ where: { clientId: c.id }, data: { assignedEmployeeId: senior } })
     await syncGstEnrolment(prisma, { clientId: c.id })
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).assignedEmployeeId).toBe(senior)
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).assignedEmployeeId).toBe(senior)
   })
 })
 
@@ -535,7 +651,7 @@ describe('GST Filing service ended', () => {
       await syncGstEnrolment(prisma, { clientId: c.id })
       await prisma.clientService.updateMany({ where: { clientId: c.id }, data: { status } })
       await generateGstFilingJobs(prisma, '2026-11-05')
-      const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+      const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
       expect(p.active).toBe(false)
       expect(await prisma.gstFiling.count({ where: { gstProfileId: p.id } })).toBe(0)
     }
@@ -547,12 +663,12 @@ describe('quarterly (QRMP) filers', () => {
     const c = await gstClient({ withService: false })
     const r = await api(`/api/clients/${c.id}/services`, { method: 'POST', body: { service_id: serviceId, assigned_employee_id: empId, filing_frequency: 'quarterly' } })
     expect(r.status).toBe(201)
-    expect((await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })).filingFrequency).toBe('quarterly')
+    expect((await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })).filingFrequency).toBe('quarterly')
   })
   it('switching to quarterly removes the open monthly jobs of a non-quarter-end month, keeps filed ones', async () => {
     const c = await gstClient()
     await syncGstEnrolment(prisma, { clientId: c.id })
-    const p = await prisma.gstProfile.findUniqueOrThrow({ where: { clientId: c.id } })
+    const p = await prisma.gstProfile.findFirstOrThrow({ where: { clientId: c.id, isMain: true } })
     await ensurePeriodJobs(prisma, p.id, '2026-10') // not a quarter end
     await ensurePeriodJobs(prisma, p.id, '2026-08') // not a quarter end, GSTR-1 already filed
     await ensurePeriodJobs(prisma, p.id, '2026-09') // quarter end

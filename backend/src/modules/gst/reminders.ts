@@ -17,6 +17,7 @@
  * `createRuleResolver` so the CBIC calendar + per-period overrides are
  * respected without duplicating the lookup.
  */
+import { gstClientName, branchLabel } from './branch.js'
 import type { PrismaClient } from '@prisma/client'
 import { notifyEmployee, notifyUser, partnerTierRecipients } from '../../platform/notify.js'
 import { mailConfigured, sendMail } from '../../lib/mailer.js'
@@ -140,7 +141,9 @@ export async function computeUpcoming(
       if (regPeriod && period < regPeriod) continue
       const isOlder = !recent.includes(period)
       for (const kind of kindsOwed(p, period)) {
-        const c = caseByKey.get(`${p.clientId}::${kind}::${period}`)
+        // Cases are client-level and belong to the main registration; a branch
+        // is tracked only by its own GST Filing records, never by the main one's.
+        const c = p.isMain ? caseByKey.get(`${p.clientId}::${kind}::${period}`) : undefined
         if (c?.status === 'COMPLETED') continue
         const fs = filingState(p.id, kind, period)
         if (fs === 'done' || fs === 'skip') continue
@@ -155,10 +158,10 @@ export async function computeUpcoming(
         // Days remaining — negative for overdue, 0 for today, 1-N for due.
         const daysToDue = Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
         out.push({
-          key: `gst:${p.clientId}:${kind}:${period}:${state}`,
+          key: `gst:${p.clientId}${p.isMain ? '' : `@${p.id}`}:${kind}:${period}:${state}`,
           caseId: c?.id ?? null,
           clientId: p.clientId,
-          clientName: p.client.companyName,
+          clientName: gstClientName(p.client.companyName, p),
           clientEmail: p.client.email ?? null,
           gstin: p.gstin,
           assignedEmployeeId: p.assignedEmployeeId ?? null,
@@ -289,7 +292,7 @@ const EMAIL_RE = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/
 export async function clientAddresses(prisma: PrismaClient, clientId: string): Promise<{ primary: string | null; all: Set<string> }> {
   const [client, profile, contacts] = await Promise.all([
     prisma.client.findFirst({ where: { id: clientId, deletedAt: null }, select: { email: true } }),
-    prisma.gstProfile.findFirst({ where: { clientId, deletedAt: null }, select: { contactEmail: true } }),
+    prisma.gstProfile.findFirst({ where: { clientId, isMain: true, deletedAt: null }, select: { contactEmail: true } }),
     prisma.clientContact.findMany({ where: { clientId, deletedAt: null, email: { not: null } }, select: { email: true } }),
   ])
   const all = new Set<string>()

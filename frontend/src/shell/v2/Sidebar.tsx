@@ -27,6 +27,7 @@ import {
   ReceiptText,
   FileText,
   FolderKanban,
+  FolderLock,
   Handshake,
   IndianRupee,
   Home,
@@ -150,6 +151,8 @@ export type Allow = (permission: Parameters<typeof can>[1], scope?: Parameters<t
 export interface NavOptions {
   pendingCount?: number;
   clientCount?: number;
+  /** Interns' folder-access requests waiting for an Admin. */
+  folderRequests?: number;
   /** Check another login's grants instead of the signed-in role (page-access editor). */
   allow?: Allow;
   /** Keep rows switched off for the login (the editor lists them). Default: drop them. */
@@ -166,7 +169,7 @@ export interface NavOptions {
 export function buildNav(
   role: Parameters<typeof can>[0],
   session: { employee: { exclude_from_hr?: boolean } | null; hidden_pages?: string[] } | null | undefined,
-  { pendingCount = 0, clientCount, allow: allowOpt, keepHidden = false, keepInvisible = false }: NavOptions = {},
+  { pendingCount = 0, clientCount, folderRequests, allow: allowOpt, keepHidden = false, keepInvisible = false }: NavOptions = {},
 ): NavGroup[] {
   const allow: Allow = allowOpt ?? ((p, sc = 'self') => can(role, p, sc));
   const hidden = new Set(keepHidden ? [] : session?.hidden_pages ?? []);
@@ -194,6 +197,11 @@ export function buildNav(
     { page: 'leads',      to: '/workstation/leads',      label: 'Leads',      icon: PhoneCall,    visible: allow('workstation.lead.read') },
     { page: 'follow_ups', to: '/workstation/follow-ups', label: 'Follow-ups', icon: Clock,        visible: allow('workstation.followup.read') },
     { page: 'documents',  to: '/workstation/documents',  label: 'Documents',  icon: FolderKanban, visible: allow('workstation.document.read') },
+    // Admin / Super Admin only. Added only for the signed-in role (never in
+    // the page-access editors, which pass no role), so it is not switchable.
+    ...(role === 'md' || role === 'hr_admin'
+      ? [{ page: 'folder_access', to: '/workstation/folder-access', label: 'Folder access requests', icon: FolderLock, visible: true, badge: folderRequests || undefined, hot: true }]
+      : []),
     { page: 'calendar',   to: '/workstation/calendar',   label: 'Calendar',   icon: CalendarDays, visible: allow('workstation.followup.read') },
   ];
   // ── Office Files: what the firm issues ──
@@ -343,6 +351,13 @@ export function Sidebar({ mobileOpen, onMobileClose }: Props) {
   });
   const pendingCount = pending.data?.count ?? 0;
   const clientCount = clients.data?.count;
+  const isAdmin = role === 'md' || role === 'hr_admin';
+  const folderReq = useQuery({
+    queryKey: ['folder-access', 'all', 'pending'],
+    queryFn: () => api.get<{ items: unknown[]; pending: number }>('/api/folder-access?status=pending'),
+    enabled: isAdmin, refetchInterval: 60_000,
+  });
+  const folderRequests = folderReq.data?.pending;
   // People stat for the HR & Admin card — shares the top bar's "who's in" cache.
   const seesPeople = can(role, 'employee.read', 'department');
   const people = useQuery({
@@ -351,7 +366,7 @@ export function Sidebar({ mobileOpen, onMobileClose }: Props) {
     enabled: seesPeople, staleTime: 120_000,
   });
 
-  const nav = useMemo(() => buildNav(role, session, { pendingCount, clientCount }), [role, session, pendingCount, clientCount]);
+  const nav = useMemo(() => buildNav(role, session, { pendingCount, clientCount, folderRequests }), [role, session, pendingCount, clientCount, folderRequests]);
 
   const [collapsedPref, setCollapsed] = useState<boolean>(() => {
     if (typeof localStorage === 'undefined') return false;

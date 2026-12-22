@@ -1372,7 +1372,7 @@ model Client {
   engagementLetters       EngagementLetter[]
   workstationDocs         WorkstationDoc[]
   ewayBills               EwayBill[]
-  gstProfile              GstProfile?
+  gstProfiles             GstProfile[]
   eInvoiceEwbProfile      EInvoiceEwbProfile?
   eInvoiceIrns            EInvoiceIrn[]
   eInvoiceEwbPulls        EInvoiceEwbPullRun[]
@@ -1798,9 +1798,15 @@ model ClientDocumentVersion {
 }
 
 model GstProfile {
-  id       String @id @default(uuid())
-  clientId String @unique
-  gstin    String
+  id         String  @id @default(uuid())
+  /// A client may hold several GST registrations ("branches"), one per GSTIN.
+  clientId   String
+  gstin      String
+  /// The client's main registration: the one kept in step with Client.gstin
+  /// and used wherever a single GSTIN is meant. Existing rows are all main.
+  isMain     Boolean @default(true)
+  /// Shown on the branch switch, e.g. "Head office – Chennai". Null = main.
+  branchName String?
 
   /// active | cancelled | suspended | not_registered
   registrationStatus String    @default("active")
@@ -1851,6 +1857,7 @@ model GstProfile {
   deletedAt DateTime?
 
   @@index([assignedEmployeeId])
+  @@index([clientId])
 }
 
 /// Per-organisation LLM provider credentials. One row per org per provider —
@@ -2344,6 +2351,9 @@ model GstFiling {
   assignedEmployeeId String
   arn                String?
   remarks            String?
+  /// The filed return's acknowledgement (ClientDocument in the client's
+  /// GST Returns folder), uploaded with the ARN on GST Filing.
+  ackDocumentId      String?
 
   // ── GST compliance service ──────────────────────────────────────────
   /// The period this filing belongs to. NULLABLE because rows written
@@ -7013,6 +7023,9 @@ model ClientChecklistItem {
   organisationId String
   kind           String  @default("gst")
   clientId       String
+  /// Which GST registration the item belongs to: "" = the client's main one,
+  /// else the branch's GstProfile id. Branches keep separate checklists.
+  branchKey      String  @default("")
   serviceId      String?
   categoryId     String?
 
@@ -7045,7 +7058,7 @@ model ClientChecklistItem {
   deletedAt    DateTime?
   Organisation Organisation @relation(fields: [organisationId], references: [id])
 
-  @@unique([clientId, kind, serviceId])
+  @@unique([clientId, kind, branchKey, serviceId])
   @@index([clientId, kind])
   @@index([status])
   @@index([assignedToId])
@@ -9093,4 +9106,29 @@ model InvoiceRefund {
   @@index([invoiceId])
   @@index([clientId])
   @@index([refundedOn])
+}
+
+/// An Intern's access to ONE folder of ONE client's Documents. Interns see
+/// every client folder locked until an Admin approves a request (or grants
+/// it directly); an Admin can turn it off again. Other roles never use this.
+model FolderAccessGrant {
+  id              String    @id @default(uuid())
+  organisationId  String
+  employeeId      String
+  clientId        String
+  /// The folder key from the client's Documents listing (e.g. 'gst', 'uploads:gst').
+  folderKey       String
+  folderLabel     String
+  /// pending | approved | rejected | revoked
+  status          String    @default("pending")
+  reason          String?
+  requestedAt     DateTime  @default(now())
+  decidedByUserId String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([employeeId, clientId, folderKey])
+  @@index([organisationId, status])
 }

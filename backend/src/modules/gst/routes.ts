@@ -11,6 +11,7 @@
  * profile, so an employee only ever sees periods for clients assigned to
  * them (§38) — enforced in the query, never as a post-fetch filter.
  */
+import { branchLabel, gstClientName } from './branch.js'
 import { Router } from 'express'
 import { Prisma } from '@prisma/client'
 import { prisma, alive } from '../../lib/prisma.js'
@@ -56,7 +57,7 @@ const periodInclude = Prisma.validator<Prisma.GstCompliancePeriodInclude>()({
 })
 
 /** Scope as a GstCompliancePeriod `where` — the client lives two hops away. */
-async function periodScopeWhere(session: ReturnType<typeof requireSession>, scope: 'self' | 'department' | 'organisation') {
+export async function periodScopeWhere(session: ReturnType<typeof requireSession>, scope: 'self' | 'department' | 'organisation') {
   const ids = await assignedClientIds(session, scope)
   return ids === 'ALL' ? {} : { gstProfile: { clientId: { in: ids } } }
 }
@@ -83,7 +84,7 @@ gstRouter.get('/filing-board', handler(async (req, res) => {
   const periods = await prisma.gstCompliancePeriod.findMany({
     where: { ...alive, period, gstProfile: { ...clientWhere, deletedAt: null, active: true } },
     include: { gstProfile: { include: { client: { select: { id: true, companyName: true } } } }, filings: { where: alive } },
-    orderBy: { gstProfile: { client: { companyName: 'asc' } } },
+    orderBy: [{ gstProfile: { client: { companyName: 'asc' } } }, { gstProfile: { isMain: 'desc' } }, { gstProfile: { createdAt: 'asc' } }],
   })
   const emp = await employeeMap(periods.flatMap((p) => [p.assignedEmployeeId, p.gstProfile.assignedEmployeeId]))
   const DONE = ['filed', 'payment_pending', 'completed']
@@ -96,6 +97,7 @@ gstRouter.get('/filing-board', handler(async (req, res) => {
       arn: f.arn, filed_at: f.filedAt ? istDateOf(f.filedAt) : null,
       net_payable_paise: f.netPayable === null ? null : Number(f.netPayable),
       challan_ref: f.challanRef, payment_status: f.paymentStatus,
+      has_ack: !!f.ackDocumentId,
     }
   }
   const rows = periods.map((p) => {
@@ -105,6 +107,8 @@ gstRouter.get('/filing-board', handler(async (req, res) => {
       period_id: p.id, client_id: p.gstProfile.client.id, client_name: p.gstProfile.client.companyName,
       // The client's GST assignee (the Assign select); `assigned` is this period's preparer.
       gst_profile_id: p.gstProfile.id,
+      // Set on a client's other GST registrations (branches); null on the main one.
+      branch_name: p.gstProfile.isMain ? null : (p.gstProfile.branchName ?? p.gstProfile.state ?? 'Branch'),
       profile_assigned: pa ? { id: pa.id, name: pa.full_name } : null,
       gstin: p.gstProfile.gstin, frequency: p.periodType === 'quarterly' ? 'quarterly' as const : 'monthly' as const,
       assigned: a ? { id: a.id, name: a.full_name } : null,
@@ -256,18 +260,20 @@ gstRouter.get('/client-view/:clientId', handler(async (req, res) => {
     throw ApiError.notFound('Client not found.')
   }
 
-  const [profile, cases] = await Promise.all([
-    prisma.gstProfile.findFirst({
-      where: { clientId, deletedAt: null },
-      include: { client: { select: { id: true, companyName: true } } },
-    }),
-    prisma.partnershipCase.findMany({
-      where: { clientId, kind: { in: ['GSTR1', 'GSTR2B', 'GSTR3B'] }, deletedAt: null },
-      select: { id: true, kind: true, status: true, stage: true, dueDate: true, period: true, detailsJson: true },
-      orderBy: { period: 'desc' },
-    }),
-  ])
+  // ?gst_profile_id= picks a branch; without it, the client's main registration.
+  const wanted = str(req.query.gst_profile_id)
+  const profile = await prisma.gstProfile.findFirst({
+    where: { clientId, deletedAt: null, ...(wanted ? { id: wanted } : { isMain: true }) },
+    include: { client: { select: { id: true, companyName: true } } },
+  })
   if (!profile) throw ApiError.notFound('No GST profile for this client.')
+  // Return cases are client-level and belong to the main registration; a
+  // branch never shows the main one's returns.
+  const cases = profile.isMain ? await prisma.partnershipCase.findMany({
+    where: { clientId, kind: { in: ['GSTR1', 'GSTR2B', 'GSTR3B'] }, deletedAt: null },
+    select: { id: true, kind: true, status: true, stage: true, dueDate: true, period: true, detailsJson: true },
+    orderBy: { period: 'desc' },
+  }) : []
 
   const resolver = await createRuleResolver(prisma)
   const freq = profile.filingFrequency as FilingFrequency
@@ -315,9 +321,9 @@ gstRouter.get('/client-view/:clientId', handler(async (req, res) => {
   ])
   ok(res, {
     period,
-    client: { id: profile.clientId, name: profile.client.companyName },
+    client: { id: profile.clientId, name: gstClientName(profile.client.companyName, profile) },
     gst_profile: {
-      id: profile.id, gstin: profile.gstin, legal_name: profile.legalName, state: profile.state,
+      id: profile.id, gstin: profile.gstin, is_main: profile.isMain, branch_name: profile.branchName, legal_name: profile.legalName, state: profile.state,
       registration_type: profile.registrationType, filing_frequency: profile.filingFrequency,
       assigned_employee_id: profile.assignedEmployeeId, reviewer_employee_id: profile.reviewerEmployeeId,
     },
@@ -610,7 +616,9 @@ gstRouter.get('/client-dashboard', handler(async (req, res) => {
   const clients = await Promise.all(profiles.map(async (p) => ({
     client_id: p.clientId,
     gst_profile_id: p.id,
-    name: p.client.companyName,
+    name: gstClientName(p.client.companyName, p),
+    is_main: p.isMain,
+    branch_name: branchLabel(p),
     gstin: p.gstin,
     filing_frequency: p.filingFrequency,
     assigned_employee_id: p.assignedEmployeeId,
@@ -916,13 +924,13 @@ async function notifyPeriod(
   try {
     const profile = await prisma.gstProfile.findUnique({
       where: { id: period.gstProfileId },
-      select: { client: { select: { id: true, companyName: true, accountManagerId: true } } },
+      select: { isMain: true, branchName: true, state: true, gstin: true, client: { select: { id: true, companyName: true, accountManagerId: true } } },
     })
     if (!profile) return
     const { client } = profile
     await notifyEmployees([...employeeIds, withAccountManager ? client.accountManagerId : null], {
       type: n.type, module: 'workstation', title: n.title,
-      body: `${client.companyName} · ${period.period}${n.body ? ` · ${n.body}` : ''}`,
+      body: `${gstClientName(client.companyName, profile)} · ${period.period}${n.body ? ` · ${n.body}` : ''}`,
       entityType: 'GstCompliancePeriod', entityId: period.id,
       actionUrl: `/workstation/services/registration/gst/clients/${client.id}`,
     }, session)
@@ -1178,7 +1186,7 @@ gstRouter.post('/filing/remind', handler(async (req, res) => {
   if (ids.length === 0 || ids.length > 50) throw ApiError.badRequest('Choose between 1 and 50 clients to remind.')
   const rows = await prisma.gstCompliancePeriod.findMany({
     where: { ...alive, id: { in: ids }, ...(await periodScopeWhere(session, scope)) },
-    include: { gstProfile: { select: { clientId: true, client: { select: { companyName: true, organisationId: true } } } }, filings: { where: alive } },
+    include: { gstProfile: { select: { clientId: true, isMain: true, branchName: true, state: true, gstin: true, client: { select: { companyName: true, organisationId: true } } } }, filings: { where: alive } },
   })
   // The firm's name signs off the mail.
   const firms = new Map((await prisma.organisation.findMany({
@@ -1194,7 +1202,8 @@ gstRouter.post('/filing/remind', handler(async (req, res) => {
     const gstr1 = r.filings.find((f) => f.returnType === 'GSTR-1') ?? r.filings[0]
     const link = await prisma.clientDocumentShareLink.findFirst({ where: { clientId, revokedAt: null, pausedAt: null }, orderBy: { createdAt: 'desc' } })
     const url = link && env.publicAppUrl ? `${env.publicAppUrl}/portal/documents/${link.token}` : null
-    const msg = dataReminderBody(r.gstProfile.client.companyName, r.period, gstr1?.dueDate ?? null, url, firms.get(r.gstProfile.client.organisationId))
+    // A branch's reminder names the branch and its GSTIN, so the client sends the right data.
+    const msg = dataReminderBody(gstClientName(r.gstProfile.client.companyName, r.gstProfile), r.period, gstr1?.dueDate ?? null, url, firms.get(r.gstProfile.client.organisationId))
     try {
       await sendClientReminder(prisma, {
         caseId: null, clientId, kind: 'GSTR1', period: r.period,

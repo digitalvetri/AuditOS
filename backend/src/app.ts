@@ -28,6 +28,7 @@ import { leadsRouter } from './modules/workstation/leads.routes.js'
 import { clientsRouter } from './modules/workstation/clients.routes.js'
 import { clientImportRouter } from './modules/workstation/client-import.routes.js'
 import { clientFoldersRouter, clientFilesSignedRouter } from './modules/workstation/client-folders.routes.js'
+import { folderAccessRouter } from './modules/workstation/folder-access.routes.js'
 import { organizationsRouter } from './modules/workstation/organizations.routes.js'
 import { clientShareLinkRouter, clientPortalPublicRouter } from './modules/workstation/client-portal.routes.js'
 import { clientMergeRouter } from './modules/workstation/client-merge.routes.js'
@@ -69,6 +70,7 @@ import { docTemplatesRouter } from './modules/docs/templates.routes.js'
 import { checklistRouter } from './modules/checklist/routes.js'
 // GST compliance — Workstation → Services → Registration → GST Registration.
 import { gstRouter as gstComplianceRouter } from './modules/gst/routes.js'
+import { gstAckRouter } from './modules/gst/ack.routes.js'
 import { gstPortalRouter } from './modules/gst-portal/routes.js'
 import { tdsPortalRouter } from './modules/tds-portal/routes.js'
 import { registrationCredentialsRouter } from './modules/registration/credentials.routes.js'
@@ -283,6 +285,8 @@ export function createApp() {
   app.use('/api/clients', einvoiceEwbRouter)
   // Every document for one client, grouped into folders.
   app.use('/api/clients', clientFoldersRouter)
+  // Interns ask an Admin for each client folder (folder-access-gate.ts).
+  app.use('/api/folder-access', folderAccessRouter)
   app.use('/api/clients', clientMergeRouter)
   // Organization clients: overview, consolidated documents, org-level requests.
   app.use('/api/clients', organizationsRouter)
@@ -364,6 +368,8 @@ export function createApp() {
   app.use('/api/checklists', checklistRouter)
   // GST compliance service (NOT the Tools reconciliation router above).
   app.use('/api/gst', gstComplianceRouter)
+  // GST Filing: the filed return's acknowledgement file.
+  app.use('/api/gst', gstAckRouter)
   // GST portal access — credentials record per GstProfile. Its own permission
   // codes gate view and reveal. GST-RETURNS-CASE-SCREEN §9-5.
   app.use('/api/gst-portal', gstPortalRouter)

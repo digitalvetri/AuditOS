@@ -19,7 +19,7 @@ import {
 } from '@/modules/workstation/components';
 import type {
   Activity, ClientDetail, ClientService, EwayResponse,
-  GstProfile, FollowUp, ListResponse, Task,
+  GstBranch, GstProfile, FollowUp, ListResponse, Task,
 } from '@/modules/workstation/types';
 import { Button } from '@/components/Button';
 import { confirmAction } from '@/components/ConfirmDialog';
@@ -266,8 +266,11 @@ function ClientHeader({ client }: { client: ClientDetail }) {
     queries: periods.map((p) => ({ queryKey: ['gst', 'client-dashboard', p], queryFn: () => gstApi.clientDashboard(p), enabled: seesGst, staleTime: 120_000 })),
   });
   const gst = seesGst && gstQueries.every((q) => q.isSuccess) ? gstHistory(periods, gstQueries.map((q) => q.data)) : undefined;
-  const row = gst?.byClient.get(client.id);
-  const gstOverdue = row ? [...row.values()].filter((p) => p.state === 'overdue').length : null;
+  // One count per GST registration: the main one, then each branch, never added together.
+  const gstOverdue = gst ? [...gst.byProfile.values()]
+    .filter((p) => p.client_id === client.id)
+    .sort((x, y) => Number(y.is_main) - Number(x.is_main))
+    .map((p) => ({ label: p.is_main ? null : p.branch_name, n: [...p.rows.values()].filter((c) => c.state === 'overdue').length })) : null;
   const m = money.data?.clients.find((c) => c.client_id === client.id);
   const primary = client.contacts.find((c) => c.is_primary) ?? client.contacts[0];
   const pinned = isPinned(client.id);
@@ -285,9 +288,9 @@ function ClientHeader({ client }: { client: ClientDetail }) {
   if (seesBilling) stats.push(m && m.overdue_paise > 0
     ? { label: 'Overdue', value: formatINR(m.overdue_paise / 100), tone: 'bad' }
     : { label: 'Outstanding', value: m ? formatINR(m.pending_paise / 100) : '₹0' });
-  if (seesGst && gstOverdue !== null) stats.push({
-    label: 'GST overdue', value: `${gstOverdue} of 6`, tone: gstOverdue ? 'bad' : 'ok',
-    hint: 'Return periods in the last six with a GSTR-1 or GSTR-3B past due and not filed',
+  if (seesGst && gstOverdue) for (const g of gstOverdue) stats.push({
+    label: gstOverdue.length > 1 ? `GST overdue · ${g.label ?? 'Main'}` : 'GST overdue', value: `${g.n} of 6`, tone: g.n ? 'bad' : 'ok',
+    hint: 'Return periods in the last six with a GSTR-1 or GSTR-3B past due and not filed — for this GSTIN only',
   });
 
   return (
@@ -764,8 +767,13 @@ function AssignServicesModal({ client, open, onClose, live }: {
 function GstTab({ client }: { client: ClientDetail }) {
   return (
     <div className="space-y-6">
-      <GstChecklist clientId={client.id} clientName={client.company_name} />
-      <GstProfileSection client={client} />
+      <GstProfileSection client={client}>
+        {(branch) => (
+          // key: switching branch starts that branch's own checklist afresh.
+          <GstChecklist key={branch?.id ?? 'main'} clientId={client.id} branchId={branch?.id ?? null}
+            clientName={branch ? `${client.company_name} — ${branchLabel(branch)}` : client.company_name} />
+        )}
+      </GstProfileSection>
     </div>
   );
 }
@@ -839,23 +847,45 @@ function QuotationsTab({ client }: { client: ClientDetail }) {
 }
 
 
-function GstProfileSection({ client }: { client: ClientDetail }) {
+/** "Bengaluru branch · 29ABCDE1234F1Z5" — the main one reads "Main". */
+const branchLabel = (b: { is_main: boolean; branch_name: string | null; state: string | null }) =>
+  b.is_main ? (b.branch_name || 'Main') : (b.branch_name || b.state || 'Branch');
+
+/** The branch switch (top right), then `children` (the checklist), then the chosen branch's profile. */
+function GstProfileSection({ client, children }: {
+  client: ClientDetail;
+  /** Rendered under the switch with the branch on screen (null = main). */
+  children?: (branch: GstProfile | null) => React.ReactNode;
+}) {
+  const { session } = useAuth();
+  const canManage = can(session?.role.code, 'workstation.gst.manage', 'self');
+  // The branch on screen; null = the client's main GST registration.
+  const [branchId, setBranchId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const gst = useQuery({
-    queryKey: ['workstation', 'client', client.id, 'gst'],
-    queryFn: () => workstationApi.clientGst(client.id),
+    queryKey: ['workstation', 'client', client.id, 'gst', branchId ?? 'main'],
+    queryFn: () => workstationApi.clientGst(client.id, branchId ?? undefined),
   });
 
   return (
     <QueryState query={gst}>
       {(profile: GstProfile | null) =>
         !profile ? (
-          <Card><div className="px-4 py-6 text-13 text-neutral-500">This client is not GST-registered in JNS Accounting Solutions.</div></Card>
+          <div className="space-y-6">
+            {children?.(null)}
+            <Card><div className="px-4 py-6 text-13 text-neutral-500">This client is not GST-registered in JNS Accounting Solutions.</div></Card>
+          </div>
         ) : (
           <div className="space-y-6">
-            <Card title="GST profile">
+            <GstBranchSwitch branches={profile.branches} current={profile.id} canManage={canManage}
+              onPick={(id) => setBranchId(id)} onAdd={() => setAdding(true)} />
+            {children?.(profile.is_main ? null : profile)}
+            {adding ? <AddGstBranch clientId={client.id} onClose={() => setAdding(false)} onAdded={(id) => { setAdding(false); setBranchId(id); }} /> : null}
+            <Card title={profile.branches.length > 1 ? `GST profile — ${branchLabel(profile)}` : 'GST profile'}>
               <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
                 <div>
                   <Detail label="GSTIN" value={profile.gstin} />
+                  {profile.branches.length > 1 ? <Detail label="State" value={profile.state ?? '—'} /> : null}
                   <Detail label="Registration Status" value={<Status value={profile.registration_status} />} />
                   <Detail label="Filing Frequency" value={profile.filing_frequency} />
                 </div>
@@ -891,6 +921,82 @@ function GstProfileSection({ client }: { client: ClientDetail }) {
         )
       }
     </QueryState>
+  );
+}
+
+/**
+ * The branch switch: one button per GST registration of the client, main
+ * first. Picking one shows that GSTIN's profile and filings below.
+ */
+function GstBranchSwitch({ branches, current, canManage, onPick, onAdd }: {
+  branches: GstBranch[]; current: string; canManage: boolean; onPick: (id: string) => void; onAdd: () => void;
+}) {
+  if (branches.length < 2 && !canManage) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      <span className="text-12 font-medium text-neutral-500">GST branch</span>
+      <div role="tablist" aria-label="GST branch" className="inline-flex flex-wrap rounded-full border border-neutral-200 bg-white p-0.5">
+        {branches.map((b) => (
+          <button key={b.id} type="button" role="tab" aria-selected={b.id === current} onClick={() => onPick(b.id)}
+            title={b.gstin}
+            className={'rounded-full px-3 py-1 text-13 transition-colors ' + (b.id === current
+              ? 'bg-ink text-white'
+              : 'text-neutral-700 hover:bg-neutral-100') + (b.active ? '' : ' opacity-60')}>
+            {branchLabel(b)}
+            <span className={'ml-1.5 font-mono text-11 ' + (b.id === current ? 'text-white/70' : 'text-neutral-500')}>{b.gstin.slice(0, 2)}</span>
+            {b.active ? null : <span className="ml-1 text-11">(off)</span>}
+          </button>
+        ))}
+      </div>
+      {canManage ? <Button size="sm" onClick={onAdd}><Plus size={14} /> Add GST branch</Button> : null}
+    </div>
+  );
+}
+
+function AddGstBranch({ clientId, onClose, onAdded }: { clientId: string; onClose: () => void; onAdded: (id: string) => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [f, setF] = useState({ branch_name: '', gstin: '', state: '', filing_frequency: 'monthly' });
+  const set = (k: keyof typeof f, v: string) => setF((s) => ({ ...s, [k]: v }));
+  const save = useMutation({
+    mutationFn: () => workstationApi.addGstBranch(clientId, {
+      branch_name: f.branch_name.trim(), gstin: f.gstin.trim(), state: f.state.trim() || undefined, filing_frequency: f.filing_frequency,
+    }),
+    onSuccess: (b) => {
+      void qc.invalidateQueries({ queryKey: ['workstation', 'client', clientId, 'gst'] });
+      void qc.invalidateQueries({ queryKey: ['gst'] });
+      toast.push('success', `${b.branch_name ?? 'Branch'} added — it now has its own rows on GST Filing.`);
+      onAdded(b.id);
+    },
+    onError: (err) => toast.push('error', err instanceof Error ? err.message : 'Could not add the branch.'),
+  });
+  const e = fieldErrors(save.error);
+  return (
+    <Modal open title="Add GST branch" onClose={onClose}
+      footer={<>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={save.isPending || !f.branch_name.trim() || f.gstin.trim().length !== 15} onClick={() => save.mutate()}>
+          {save.isPending ? 'Adding…' : 'Add branch'}
+        </Button>
+      </>}>
+      <p className="mb-3 text-13 text-neutral-600">Another GST registration of this client, e.g. an office in another state. Each branch is filed separately on the GST Filing page.</p>
+      <Field label="Branch name" error={e.branch_name}>
+        <input className={inputClass} value={f.branch_name} onChange={(ev) => set('branch_name', ev.target.value)} placeholder="e.g. Bengaluru branch" />
+      </Field>
+      <Field label="GSTIN" error={e.gstin}
+        hint={f.gstin.trim().length === 15 ? '15 of 15 characters' : `${f.gstin.trim().length} of 15 characters — state code + PAN + 3, e.g. 33ABCDE1234F1Z5`}>
+        <input className={inputClass + ' font-mono'} maxLength={15} value={f.gstin} onChange={(ev) => set('gstin', ev.target.value.toUpperCase())} placeholder="29ABCDE1234F1Z5" />
+      </Field>
+      <Field label="State" error={e.state}>
+        <input className={inputClass} value={f.state} onChange={(ev) => set('state', ev.target.value)} placeholder="e.g. Karnataka" />
+      </Field>
+      <Field label="Files GST returns" error={e.filing_frequency}>
+        <select className={inputClass} value={f.filing_frequency} onChange={(ev) => set('filing_frequency', ev.target.value)}>
+          <option value="monthly">Monthly</option>
+          <option value="quarterly">Quarterly (QRMP)</option>
+        </select>
+      </Field>
+    </Modal>
   );
 }
 

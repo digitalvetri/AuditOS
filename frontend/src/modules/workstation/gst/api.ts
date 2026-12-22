@@ -135,6 +135,9 @@ export interface ClientDashboardCell {
 export interface ClientDashboardRow {
   client_id: string;
   gst_profile_id: string;
+  is_main?: boolean;
+  /** Set on a client's other GST registrations; null on the main one. */
+  branch_name?: string | null;
   name: string;
   gstin: string;
   filing_frequency: 'monthly' | 'quarterly';
@@ -356,9 +359,13 @@ export function errorMessage(e: unknown): string {
 export interface FilingCell {
   status: string; due_date: string | null; days_left: number | null; overdue: boolean; arn: string | null;
   filed_at: string | null; net_payable_paise: number | null; challan_ref: string | null; payment_status: string;
+  /** An acknowledgement file is uploaded for this return. */
+  has_ack?: boolean;
 }
 export interface FilingBoardRow {
   period_id: string; client_id: string; client_name: string; gstin: string; frequency: 'monthly' | 'quarterly';
+  /** Set on a client's other GST registrations (branches); null on the main one. */
+  branch_name?: string | null;
   /** This period's preparer. */
   assigned: { id: string; name: string } | null;
   /** The client's GST profile and its assignee (the Assign select). Null = unassigned. */
@@ -383,4 +390,11 @@ export const gstFilingApi = {
   remind: (periodIds: string[]) => api.post<{ sent: number; failed: { period_id: string; reason: string }[] }>('/api/gst/filing/remind', { period_ids: periodIds }),
   /** Start = in_preparation (GSTR-1) / preparation (GSTR-3B); Finish = filed with ARN + date (+ 3B money). */
   stage: (periodId: string, stage: 'gstr1' | 'gstr3b', body: Record<string, unknown>) => api.post<{ ok: true }>(`/api/gst/periods/${periodId}/stages/${stage}`, body),
+  /** The filed return's acknowledgement: upload (replaces with a new version) and open. */
+  uploadAck: (periodId: string, stage: 'gstr1' | 'gstr3b', file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api.postForm<{ document_id: string; version: number; name: string }>(`/api/gst/periods/${periodId}/stages/${stage}/ack`, form);
+  },
+  ackLink: (periodId: string, stage: 'gstr1' | 'gstr3b') => api.get<{ url: string }>(`/api/gst/periods/${periodId}/stages/${stage}/ack`),
 };
