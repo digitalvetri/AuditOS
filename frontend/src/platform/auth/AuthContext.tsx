@@ -83,10 +83,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const s = await api.get<Session | null>('/api/auth/session');
         if (!cancelled) { setSession(s); setUnreachable(false); }
       } catch (e) {
-        // No status at all means the server was never reached (offline):
-        // that is not "signed out", so don't bounce the installed app to the
-        // login screen.
-        if (!cancelled) setUnreachable((e as ApiError).status === 0);
+        // No status (offline) or a server error (restarting, overloaded):
+        // that is not "signed out", so don't bounce a signed-in user to the
+        // login screen; keep checking until the server answers.
+        const status = (e as ApiError).status;
+        if (!cancelled) setUnreachable(status === 0 || status >= 500);
       } finally {
         if (!cancelled) setLoading(false);
       }

@@ -58,6 +58,7 @@ export function LeaveApplyModal({ open, onClose }: Props) {
     full_day_hours: 8,
     half_day_hours: 4,
     break_minutes: 60,
+    late_grace_minutes: 15,
     working_days: [1, 2, 3, 4, 5, 6],
     alternate_saturday_off: true,
     created_at: '',

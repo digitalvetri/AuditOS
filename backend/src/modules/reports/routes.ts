@@ -119,6 +119,7 @@ reportsRouter.get('/:type', handler(async (req, res) => {
         days_recorded: att.length,
         present: count('present'),
         late: count('late'),
+        early_leave: count('early_leave'),
         half_day: count('half_day'),
         wfh: count('wfh'),
         absent: count('absent'),

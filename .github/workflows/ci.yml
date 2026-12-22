@@ -1,4 +1,5 @@
-# Typecheck, test and build on every push and pull request to main.
+# Typecheck, test and build on every push (any branch) and on pull requests
+# to main, so a feature branch shows its CI result before a PR is opened.
 #
 # The backend tests run against a throwaway Postgres service. The test
 # global setup force-resets the database it is pointed at, so it only ever
@@ -7,7 +8,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
     branches: [main]
 

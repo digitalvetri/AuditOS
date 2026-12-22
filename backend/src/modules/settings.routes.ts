@@ -74,6 +74,49 @@ settingsRouter.get('/work-schedules', handler(async (_req, res) => {
   ok(res, { items: rows.map(workScheduleToApi) })
 }))
 
+/**
+ * Office hours (Settings → Office hours). Check-in after start + grace is
+ * Late; check-out before end is Left early. Applies to check-ins and
+ * corrections from now on — past days keep the status they were given.
+ */
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:mm (24-hour).')
+settingsRouter.patch('/work-schedules/:id', handler(async (req, res) => {
+  const session = requireSession(req)
+  requireManage(session)
+  const b = z.object({
+    standard_start: HHMM.optional(),
+    standard_end: HHMM.optional(),
+    late_grace_minutes: z.number().int().min(0).max(240).optional(),
+    half_day_hours: z.number().min(1).max(12).optional(),
+    break_minutes: z.number().int().min(0).max(240).optional(),
+  }).safeParse(req.body ?? {})
+  if (!b.success) throw ApiError.badRequest(b.error.issues[0]?.message ?? 'Invalid office hours.')
+
+  const before = await prisma.workSchedule.findFirst({ where: { id: req.params.id, deletedAt: null } })
+  if (!before) throw ApiError.notFound('Work schedule not found.')
+  const start = b.data.standard_start ?? before.standardStart
+  const end = b.data.standard_end ?? before.standardEnd
+  if (end <= start) throw ApiError.badRequest('Check-out time must be after check-in time.')
+
+  const after = await prisma.workSchedule.update({
+    where: { id: before.id },
+    data: {
+      standardStart: start,
+      standardEnd: end,
+      ...(b.data.late_grace_minutes !== undefined ? { lateGraceMinutes: b.data.late_grace_minutes } : {}),
+      ...(b.data.half_day_hours !== undefined ? { halfDayHours: b.data.half_day_hours } : {}),
+      ...(b.data.break_minutes !== undefined ? { breakMinutes: b.data.break_minutes } : {}),
+      updatedBy: session.userId,
+    },
+  })
+  await writeAudit({
+    actorUserId: session.userId, action: 'settings.work_schedule.update',
+    entityType: 'WorkSchedule', entityId: after.id,
+    before: workScheduleToApi(before), after: workScheduleToApi(after), req,
+  })
+  ok(res, { schedule: workScheduleToApi(after) })
+}))
+
 // ── Departments ───────────────────────────────────────────────────────────
 settingsRouter.get('/departments', handler(async (_req, res) => {
   const rows = await prisma.department.findMany({ where: { deletedAt: null }, orderBy: { name: 'asc' } })

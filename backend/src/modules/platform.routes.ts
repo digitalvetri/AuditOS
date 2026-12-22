@@ -361,7 +361,7 @@ dashboardRouter.get('/departments', handler(async (req, res) => {
       id: dept.id,
       name: dept.name,
       headcount: ids.size,
-      present: rows.filter((r) => r.status === 'present' || r.status === 'late' || r.status === 'wfh').length,
+      present: rows.filter((r) => r.status === 'present' || r.status === 'late' || r.status === 'early_leave' || r.status === 'wfh').length,
       absent: ids.size - rows.filter((r) => r.checkInAt !== null).length - onLeave,
       on_leave: onLeave,
     }

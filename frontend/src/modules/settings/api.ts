@@ -34,6 +34,8 @@ export const settingsApi = {
   },
   workSchedules: {
     list: () => api.get<{ items: WorkSchedule[] }>('/api/settings/work-schedules'),
+    patch: (id: string, body: Partial<Pick<WorkSchedule, 'standard_start' | 'standard_end' | 'late_grace_minutes' | 'half_day_hours' | 'break_minutes'>>) =>
+      api.patch<{ schedule: WorkSchedule }>(`/api/settings/work-schedules/${id}`, body),
   },
   holidays: {
     list: () => api.get<{ items: Holiday[] }>('/api/settings/holidays'),

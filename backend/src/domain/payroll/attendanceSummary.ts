@@ -4,7 +4,7 @@
  *   payable_days  calendar days in [start..end]
  *   on_leave_days rows with status 'on_leave'
  *   absent_days   rows with status 'absent'
- *   present_days  present + late + wfh + half_day
+ *   present_days  present + late + early_leave + wfh + half_day
  *   lop_days      absent days NOT covered by an approved leave
  */
 import { daysBetween, enumerateDates } from '../../lib/dates.js'
@@ -23,7 +23,7 @@ export function summarize(
   const on_leave_days = attendance.filter((a) => a.status === 'on_leave').length
   const absent_days = attendance.filter((a) => a.status === 'absent').length
   const present_days = attendance.filter(
-    (a) => a.status === 'present' || a.status === 'late' || a.status === 'wfh' || a.status === 'half_day',
+    (a) => a.status === 'present' || a.status === 'late' || a.status === 'early_leave' || a.status === 'wfh' || a.status === 'half_day',
   ).length
 
   const leaveDates = new Set<string>()

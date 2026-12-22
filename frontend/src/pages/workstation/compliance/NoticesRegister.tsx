@@ -229,7 +229,7 @@ function AddNotice({ clients, assignees, onClose }: { clients: Opt[]; assignees:
   const toast = useToast();
   const [f, setF] = useState({
     client_id: '', authority: 'income_tax', reference_no: '',
-    notice_date: istToday(), assessment_year: '', hearing_date: '', demand: '',
+    notice_date: istToday(), assessment_year: '', demand: '',
     assigned_employee_id: '', summary: '',
   });
   const [file, setFile] = useState<File | null>(null);
@@ -244,7 +244,7 @@ function AddNotice({ clients, assignees, onClose }: { clients: Opt[]; assignees:
       put('reference_no', f.reference_no.trim());
       put('notice_date', f.notice_date);
       put('assessment_year', f.assessment_year.trim());
-      put('hearing_date', f.hearing_date);
+      // Hearing date is set later from Edit, once the department fixes one.
       const demand = rupeesToPaise(f.demand);
       if (demand !== null) form.append('demand_paise', String(demand));
       put('assigned_employee_id', f.assigned_employee_id);
@@ -290,13 +290,10 @@ function AddNotice({ clients, assignees, onClose }: { clients: Opt[]; assignees:
         <Labelled label="Notice date" hint={errs.notice_date}>
           <input type="date" className={fieldClass} value={f.notice_date} onChange={up('notice_date')} />
         </Labelled>
-        <Labelled label="Hearing date">
-          <input type="date" className={fieldClass} value={f.hearing_date} onChange={up('hearing_date')} />
-        </Labelled>
-        <Labelled label="Demand (₹)">
+        <Labelled label="Demand (₹) (optional)">
           <input inputMode="decimal" className={fieldClass} value={f.demand} onChange={up('demand')} placeholder="0" />
         </Labelled>
-        <Labelled label="Assignee">
+        <Labelled label="Assignee (optional)">
           <select className={fieldClass} value={f.assigned_employee_id} onChange={up('assigned_employee_id')}>
             <option value="">Unassigned</option>
             {assignees.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
@@ -306,7 +303,7 @@ function AddNotice({ clients, assignees, onClose }: { clients: Opt[]; assignees:
           <input type="file" accept=".pdf,image/*" className="block w-full text-13 text-neutral-700"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </Labelled>
-        <Labelled label="Summary" className="sm:col-span-2">
+        <Labelled label="Summary (optional)" className="sm:col-span-2">
           <textarea rows={3} className="block w-full px-3 py-2 text-13 bg-white text-neutral-900 border border-neutral-200 rounded-lg focus:outline-none focus:border-primary/60"
             value={f.summary} onChange={up('summary')} placeholder="What the department is asking for" />
         </Labelled>

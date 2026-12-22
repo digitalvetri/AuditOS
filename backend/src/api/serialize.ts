@@ -132,6 +132,7 @@ export function workScheduleToApi(s: WorkSchedule) {
     full_day_hours: s.fullDayHours,
     half_day_hours: s.halfDayHours,
     break_minutes: s.breakMinutes,
+    late_grace_minutes: s.lateGraceMinutes,
     working_days: parseJson<number[]>(s.workingDaysJson, []),
     alternate_saturday_off: s.alternateSaturdayOff,
     ...auditable(s),

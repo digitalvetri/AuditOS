@@ -287,6 +287,9 @@ model WorkSchedule {
   fullDayHours         Float   @default(8)
   halfDayHours         Float   @default(4)
   breakMinutes         Int     @default(60)
+  /// Minutes after standardStart before a check-in is marked Late
+  /// (Settings → Office hours). 15 keeps the old 09:30 → late after 09:45.
+  lateGraceMinutes     Int     @default(15)
   // JSON array of ISO weekday numbers 1..7 (SQLite has no native Json column).
   workingDaysJson      String  @default("[1,2,3,4,5]")
   alternateSaturdayOff Boolean @default(false)
@@ -1146,6 +1149,17 @@ model Notification {
 /// A browser's Web Push endpoint (§8.9). One row per browser install; the
 /// endpoint is unique, so re-subscribing on a shared machine moves it to the
 /// user now signed in, and logout deletes it.
+/// A single signed-out login (the token's `sid`). Logout revokes only that
+/// device's session; rows past the token's expiry are pruned on later logouts.
+model RevokedSession {
+  sid       String   @id
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
 model PushSubscription {
   id        String  @id @default(uuid())
   userId    String

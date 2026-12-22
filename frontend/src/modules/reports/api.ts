@@ -16,6 +16,7 @@ export interface AttendanceReportRow {
   days_recorded: number;
   present: number;
   late: number;
+  early_leave: number;
   half_day: number;
   wfh: number;
   absent: number;
