@@ -4211,6 +4211,12 @@ model BookkeepingImportMapping {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Soft delete. A hard delete would collide with the FK on
+  /// BookkeepingImportRun.mappingId — the audit trail refers to the
+  /// mapping version in force at commit time, which must survive any
+  /// subsequent "delete". On re-save the same (company, target) is
+  /// revived by clearing this timestamp (see saveMapping).
+  deletedAt DateTime?
 
   @@unique([tallyCompanyId, target])
   @@index([tallyCompanyId])

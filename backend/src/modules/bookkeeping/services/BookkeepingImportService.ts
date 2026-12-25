@@ -327,6 +327,9 @@ export async function saveMapping(
 ): Promise<Prisma.BookkeepingImportMappingGetPayload<Record<string, never>>> {
   validateMappingInput(input)
 
+  // Look at BOTH active and soft-deleted rows. A soft-deleted mapping for
+  // the same (company, target) is revived rather than letting a brand-new
+  // row try to insert and collide with the unique index.
   const existing = await prisma.bookkeepingImportMapping.findUnique({
     where: { tallyCompanyId_target: { tallyCompanyId: companyId, target: input.target } },
   })
@@ -344,7 +347,13 @@ export async function saveMapping(
   if (existing) {
     return prisma.bookkeepingImportMapping.update({
       where: { id: existing.id },
-      data: { ...data, version: existing.version + 1, updatedByUserId: userId },
+      data: {
+        ...data,
+        version: existing.version + 1,
+        updatedByUserId: userId,
+        // Revive if this was previously soft-deleted.
+        deletedAt: null,
+      },
     })
   }
   return prisma.bookkeepingImportMapping.create({
@@ -354,7 +363,7 @@ export async function saveMapping(
 
 export async function listMappings(prisma: PrismaClient, companyId: string) {
   return prisma.bookkeepingImportMapping.findMany({
-    where: { tallyCompanyId: companyId },
+    where: { tallyCompanyId: companyId, deletedAt: null },
     orderBy: [{ target: 'asc' }],
   })
 }
@@ -364,16 +373,24 @@ export async function getMapping(
   companyId: string,
   target: ImportTarget,
 ) {
-  return prisma.bookkeepingImportMapping.findUnique({
-    where: { tallyCompanyId_target: { tallyCompanyId: companyId, target } },
+  // findFirst rather than findUnique because the active-only filter cannot
+  // be expressed through the compound unique index.
+  return prisma.bookkeepingImportMapping.findFirst({
+    where: { tallyCompanyId: companyId, target, deletedAt: null },
   })
 }
 
 /**
- * Hard delete a saved mapping. Used when the operator realises they
+ * Soft delete a saved mapping. Used when the operator realises they
  * saved a bad column map against the wrong target (e.g. a Purchase map
- * saved under `sales_register`) and wants to start over. Returns the
- * deleted row for the audit record, or null if nothing matched.
+ * saved under `sales_register`) and wants to start over.
+ *
+ * Soft rather than hard because BookkeepingImportRun.mappingId FKs here
+ * and the audit trail must survive the delete. Re-saving the same
+ * (company, target) revives the row — see saveMapping.
+ *
+ * Returns the row's identifying fields for the audit record, or null if
+ * nothing matched (already soft-deleted, wrong company, bad id).
  */
 export async function deleteMapping(
   prisma: PrismaClient,
@@ -381,10 +398,13 @@ export async function deleteMapping(
   mappingId: string,
 ) {
   const row = await prisma.bookkeepingImportMapping.findFirst({
-    where: { id: mappingId, tallyCompanyId: companyId },
+    where: { id: mappingId, tallyCompanyId: companyId, deletedAt: null },
     select: { id: true, target: true, sheetName: true, version: true },
   })
   if (!row) return null
-  await prisma.bookkeepingImportMapping.delete({ where: { id: mappingId } })
+  await prisma.bookkeepingImportMapping.update({
+    where: { id: mappingId },
+    data: { deletedAt: new Date() },
+  })
   return row
 }
