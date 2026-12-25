@@ -52,6 +52,9 @@ export async function buildLedgerSnapshot(
   const dutiesGroupId = groupId('Duties & Taxes')
   const debtorsGroupId = groupId('Sundry Debtors')
   const creditorsGroupId = groupId('Sundry Creditors')
+  const bankGroupId = groupId('Bank Accounts')
+  const cashGroupId = groupId('Cash-in-Hand')
+  const indirectExpGroupId = groupId('Indirect Expenses')
 
   const ledgers = await prisma.bookkeepingLedger.findMany({
     where: {
@@ -61,6 +64,7 @@ export async function buildLedgerSnapshot(
         in: [
           salesGroupId, purchaseGroupId, dutiesGroupId,
           debtorsGroupId, creditorsGroupId,
+          bankGroupId, cashGroupId, indirectExpGroupId,
         ].filter((v): v is string => Boolean(v)),
       },
     },
@@ -74,13 +78,22 @@ export async function buildLedgerSnapshot(
   const sales = byGroup(salesGroupId)
   const purchase = byGroup(purchaseGroupId)
   const duties = byGroup(dutiesGroupId)
+  const bank = byGroup(bankGroupId)
+  const cash = byGroup(cashGroupId)
+  const indirectExp = byGroup(indirectExpGroupId)
+  const toCandidate = (l: { id: string; name: string }): MatchCandidate =>
+    ({ ledgerId: l.id, name: l.name })
   const parties: MatchCandidate[] = [
     ...byGroup(debtorsGroupId),
     ...byGroup(creditorsGroupId),
-  ].map((l) => ({ ledgerId: l.id, name: l.name }))
+  ].map(toCandidate)
 
   return {
     parties,
+    salesLedgers: sales.map(toCandidate),
+    purchaseLedgers: purchase.map(toCandidate),
+    bankLedgers: bank.map(toCandidate),
+    cashLedgers: cash.map(toCandidate),
     salesLedgerId: sales[0]?.id ?? null,
     purchaseLedgerId: purchase[0]?.id ?? null,
     cgstOutputLedgerId: findByPatterns(duties, [/cgst/i, /output/i]),
@@ -91,5 +104,10 @@ export async function buildLedgerSnapshot(
     sgstInputLedgerId: findByPatterns(duties, [/sgst/i, /input/i]),
     igstInputLedgerId: findByPatterns(duties, [/igst/i, /input/i]),
     cessInputLedgerId: findByPatterns(duties, [/cess/i, /input/i]),
+    tdsLedgerId: findByPatterns(duties, [/\btds\b/i]),
+    tcsLedgerId: findByPatterns(duties, [/\btcs\b/i]),
+    discountLedgerId: findByPatterns(indirectExp, [/discount/i]),
+    roundOffLedgerId: findByPatterns(indirectExp, [/round\s*off/i]),
+    freightLedgerId: findByPatterns(indirectExp, [/freight/i]),
   }
 }

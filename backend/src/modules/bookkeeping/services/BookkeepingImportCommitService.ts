@@ -401,15 +401,21 @@ export async function commitBatch(
 
     try {
       const dateIso = isoFromMappingDate(voucher.date ?? '', 'DD/MM/YYYY')
+      // Use the row's own narration when the operator mapped one; fall
+      // back to the file name so re-imports have a breadcrumb. Reference
+      // number defaults to invoiceOrBillNo so existing files still key
+      // the same way.
+      const narration = voucher.narration?.trim() || `Imported from ${input.fileName}`
+      const referenceNumber = voucher.referenceNumber ?? voucher.invoiceOrBillNo
       await postVoucher(
         companyId,
         {
           voucherTypeCode: voucher.type,
           date: dateIso,
           voucherNumber: voucher.invoiceOrBillNo ?? undefined,
-          referenceNumber: voucher.invoiceOrBillNo,
+          referenceNumber,
           partyLedgerId,
-          narration: `Imported from ${input.fileName}`,
+          narration,
           // The document's own currency and rate are kept for display and
           // audit; the foreign amount is the document total, so it sits on
           // the party line. Every posting stays in INR paise.
@@ -518,7 +524,19 @@ function resolveEntryLedger(
     case 'cgst_input': return snapshot.cgstInputLedgerId
     case 'sgst_input': return snapshot.sgstInputLedgerId
     case 'igst_input': return snapshot.igstInputLedgerId
-    case 'cess': return voucherType === 'sales' ? snapshot.cessOutputLedgerId : snapshot.cessInputLedgerId
+    case 'cess':
+      // Sales (output) OR a sales row with RCM (cess input) → output seat.
+      // Purchase / receipt / payment → input seat. RCM edge case is
+      // resolved by the deriver choosing the input ledger upfront, so the
+      // default here is fine for standard sales.
+      return voucherType === 'sales' ? snapshot.cessOutputLedgerId : snapshot.cessInputLedgerId
+    case 'tds': return snapshot.tdsLedgerId
+    case 'tcs': return snapshot.tcsLedgerId
+    case 'discount': return snapshot.discountLedgerId
+    case 'round_off': return snapshot.roundOffLedgerId
+    case 'freight': return snapshot.freightLedgerId
+    case 'bank': return snapshot.bankLedgers[0]?.ledgerId ?? null
+    case 'cash': return snapshot.cashLedgers[0]?.ledgerId ?? null
     case 'party': return null // caller resolves these via partyLedgerByName
   }
 }

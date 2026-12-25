@@ -744,47 +744,105 @@ export type ImportTarget = (typeof IMPORT_TARGETS)[number];
 /** Same field list as the server. Keep this in sync — the wizard's dropdowns are rendered from it. */
 export const MAPPABLE_FIELDS = [
   'ignore',
+
+  // Identity
   'date',
+  'voucher_no',
   'invoice_no',
   'bill_no',
+  'reference_no',
+  'narration',
+  'description',
+
+  // Party
   'customer',
   'supplier',
-  'description',
+  'gstin',
+  'place_of_supply',
+  'reverse_charge',
+
+  // Amounts
   'currency',
   'foreign_amount',
   'amount_inr',
   'exchange_rate',
   'taxable_value',
+  'discount',
+  'freight',
+  'round_off',
+  'total',
+
+  // Taxes
   'cgst',
   'sgst',
   'igst',
   'cess',
-  'total',
-  'gstin',
+  'tds',
+  'tcs',
+
+  // Line item
+  'item_name',
   'hsn',
+  'sac',
+  'quantity',
+  'rate',
+  'unit',
+
+  // Ledger-choice overrides
+  'sales_ledger',
+  'purchase_ledger',
+  'party_ledger',
+  'bank_ledger',
+  'cash_ledger',
 ] as const;
 export type MappableField = (typeof MAPPABLE_FIELDS)[number];
 
 export const MAPPABLE_FIELD_LABEL: Record<MappableField, string> = {
   ignore: 'Ignore',
+
   date: 'Date',
+  voucher_no: 'Voucher no',
   invoice_no: 'Invoice no',
   bill_no: 'Bill no',
+  reference_no: 'Reference no',
+  narration: 'Narration',
+  description: 'Description',
+
   customer: 'Customer',
   supplier: 'Supplier',
-  description: 'Description',
+  gstin: 'GSTIN',
+  place_of_supply: 'Place of supply',
+  reverse_charge: 'Reverse charge (Y/N)',
+
   currency: 'Currency',
   foreign_amount: 'Foreign amount',
   amount_inr: 'Amount (INR)',
   exchange_rate: 'Exchange rate',
   taxable_value: 'Taxable value',
+  discount: 'Discount',
+  freight: 'Freight / other charges',
+  round_off: 'Round off',
+  total: 'Total',
+
   cgst: 'CGST',
   sgst: 'SGST',
   igst: 'IGST',
   cess: 'Cess',
-  total: 'Total',
-  gstin: 'GSTIN',
+  tds: 'TDS',
+  tcs: 'TCS',
+
+  item_name: 'Item name',
   hsn: 'HSN',
+  sac: 'SAC',
+  quantity: 'Quantity',
+  rate: 'Rate / unit price',
+  unit: 'Unit',
+
+  sales_ledger: 'Sales ledger (override)',
+  purchase_ledger: 'Purchase ledger (override)',
+  party_ledger: 'Party ledger (override)',
+  bank_ledger: 'Bank ledger',
+  cash_ledger: 'Cash ledger',
 };
 
 export interface SheetPreview {

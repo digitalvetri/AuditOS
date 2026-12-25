@@ -41,27 +41,73 @@ export function isImportTarget(v: unknown): v is ImportTarget {
   return typeof v === 'string' && (IMPORT_TARGETS as readonly string[]).includes(v)
 }
 
-/** The fields the wizard can map a column to. `ignore` means skip. */
+/** The fields the wizard can map a column to. `ignore` means skip.
+ *
+ * Grouped by purpose:
+ *   • identity     — date, voucher/invoice/bill/reference numbers
+ *   • party        — customer / supplier name + GSTIN + place of supply
+ *   • amounts      — taxable_value, total, discount, round_off, freight,
+ *                    plus FX (currency / foreign_amount / exchange_rate)
+ *   • taxes        — cgst/sgst/igst/cess (+ reverse charge flag)
+ *   • tds / tcs    — withholding on the invoice (new Duties & Taxes lines)
+ *   • line item    — item_name, hsn, sac, quantity, rate, unit
+ *   • ledger route — override which Sales / Purchase / Party / Bank / Cash
+ *                    ledger the row posts to, instead of the snapshot default.
+ *                    Each override is matched by ledger name and auto-created
+ *                    under the right primary group if missing, same way
+ *                    party ledgers are created today. */
 export const MAPPABLE_FIELDS = [
   'ignore',
+
+  // Identity
   'date',
+  'voucher_no',
   'invoice_no',
   'bill_no',
+  'reference_no',
+  'narration',
+  'description',
+
+  // Party
   'customer',
   'supplier',
-  'description',
+  'gstin',
+  'place_of_supply',
+  'reverse_charge',
+
+  // Amounts
   'currency',
   'foreign_amount',
   'amount_inr',
   'exchange_rate',
   'taxable_value',
+  'discount',
+  'freight',
+  'round_off',
+  'total',
+
+  // Taxes
   'cgst',
   'sgst',
   'igst',
   'cess',
-  'total',
-  'gstin',
+  'tds',
+  'tcs',
+
+  // Line item (stock master)
+  'item_name',
   'hsn',
+  'sac',
+  'quantity',
+  'rate',
+  'unit',
+
+  // Ledger-choice overrides (routing)
+  'sales_ledger',
+  'purchase_ledger',
+  'party_ledger',
+  'bank_ledger',
+  'cash_ledger',
 ] as const
 
 export type MappableField = (typeof MAPPABLE_FIELDS)[number]

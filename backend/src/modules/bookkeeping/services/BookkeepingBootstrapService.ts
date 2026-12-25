@@ -26,6 +26,19 @@ const OPERATIONAL_LEDGER_SEEDS: { groupName: string; ledgerName: string }[] = [
   { groupName: 'Purchase Accounts', ledgerName: 'Purchases' },
 ]
 
+/** Utility ledgers the extended Excel mapping relies on. Gate is by-name,
+ *  not by-group-empty: Indirect Expenses almost always has at least one
+ *  pre-existing row (Rent, Electricity, …) and the group-empty gate used
+ *  by OPERATIONAL_LEDGER_SEEDS would never seed these. Each row is only
+ *  created when a ledger of that exact name doesn't already exist. */
+const UTILITY_LEDGER_SEEDS: { groupName: string; ledgerName: string }[] = [
+  { groupName: 'Indirect Expenses', ledgerName: 'Round Off' },
+  { groupName: 'Indirect Expenses', ledgerName: 'Discount Allowed' },
+  { groupName: 'Indirect Expenses', ledgerName: 'Freight Outward' },
+  { groupName: 'Duties & Taxes',    ledgerName: 'TDS Payable' },
+  { groupName: 'Duties & Taxes',    ledgerName: 'TCS Payable' },
+]
+
 export const BookkeepingBootstrapService = {
   async ensure(companyId: string): Promise<{ voucherTypesCreated: number; gstLedgersCreated: number; operationalLedgersCreated: number }> {
     const existingTypes = await prisma.bookkeepingVoucherType.findMany({
@@ -105,6 +118,38 @@ export const BookkeepingBootstrapService = {
         // Unique (tallyCompanyId, name) collision — someone created a
         // ledger of the same name under a different group between our
         // check and insert. Treat as success-equivalent and move on.
+      }
+    }
+
+    // Utility ledgers: Round Off, Discount Allowed, Freight Outward, TDS/TCS
+    // Payable. Gated per-name rather than per-group-empty (see constant
+    // comment). If someone added their own differently-named equivalent
+    // ("Round-off", "Discount Rcvd"), the deriver's by-name snapshot
+    // lookup still picks it up via the regex patterns in
+    // BookkeepingLedgerSnapshot.ts.
+    for (const seed of UTILITY_LEDGER_SEEDS) {
+      const group = await prisma.bookkeepingGroup.findFirst({
+        where: { tallyCompanyId: companyId, name: seed.groupName, ...alive },
+        select: { id: true },
+      })
+      if (!group) continue
+      const existing = await prisma.bookkeepingLedger.findFirst({
+        where: { tallyCompanyId: companyId, name: seed.ledgerName, ...alive },
+        select: { id: true },
+      })
+      if (existing) continue
+      try {
+        await prisma.bookkeepingLedger.create({
+          data: {
+            tallyCompanyId: companyId,
+            name: seed.ledgerName,
+            groupId: group.id,
+          },
+        })
+        operationalLedgersCreated++
+      } catch {
+        // Unique collision — same name under a different group. Harmless;
+        // the snapshot lookup resolves it via the regex pattern either way.
       }
     }
 
