@@ -327,7 +327,7 @@ export function BookkeepingImportPage() {
                 >
                   {deriveMut.isPending ? 'Deriving…' : 'Preview vouchers'}
                 </button>
-                {saved && <span className="text-12 text-green-700">{saved}</span>}
+                {saved && <span className="text-12 text-success">{saved}</span>}
               </div>
             </>
           )}
@@ -345,7 +345,7 @@ export function BookkeepingImportPage() {
       )}
 
       {error && (
-        <div className="border-l-2 border-red-500 bg-red-50 p-3 text-13 text-red-800">
+        <div className="border-l-2 border-danger bg-danger/10 p-3 text-13 text-danger">
           {error}
         </div>
       )}
@@ -407,13 +407,13 @@ function DerivedBatchPanel({
       })()}
 
       <div className="text-12 text-neutral-500 flex gap-3">
-        <span className={allBalanced ? 'text-green-700' : 'text-red-700'}>
+        <span className={allBalanced ? 'text-success' : 'text-danger'}>
           {allBalanced ? '✓ every voucher balances' : '⚠ one or more vouchers do not balance'}
         </span>
         <span>·</span>
         <span>{proposals.length} new party proposals</span>
         <span>·</span>
-        <span className={flags.length ? 'text-amber-700' : 'text-neutral-500'}>{flags.length} row flags</span>
+        <span className={flags.length ? 'text-warning' : 'text-neutral-500'}>{flags.length} row flags</span>
       </div>
 
       {/* Commit button + result. Nothing else on the page can post.
@@ -450,7 +450,7 @@ function DerivedBatchPanel({
           </span>
         )}
         {commitResult && (
-          <span className="text-13 text-green-700">
+          <span className="text-13 text-success">
             ✓ {commitResult.vouchersCreated} posted · {commitResult.ledgersCreated} ledger{commitResult.ledgersCreated === 1 ? '' : 's'} created · {commitResult.vouchersSkipped} skipped
           </span>
         )}
@@ -490,13 +490,13 @@ function DerivedBatchPanel({
       )}
 
       {commitResult && commitResult.errors.length > 0 && (
-        <details open className="border-l-2 border-red-500 bg-red-50 p-2">
-          <summary className="cursor-pointer text-12 text-red-800 font-medium">
+        <details open className="border-l-2 border-danger bg-danger/10 p-2">
+          <summary className="cursor-pointer text-12 text-danger font-medium">
             {commitResult.errors.length} row{commitResult.errors.length === 1 ? '' : 's'} could not be posted
           </summary>
           <ul className="mt-1 space-y-0.5">
             {commitResult.errors.map((e, i) => (
-              <li key={i} className="text-12 text-red-800">
+              <li key={i} className="text-12 text-danger">
                 <span className="font-mono">R{e.rowNumber}</span> — {e.message}
               </li>
             ))}
@@ -516,7 +516,7 @@ function DerivedBatchPanel({
                 <span className="text-neutral-500"> · {p.group === 'sundry_debtors' ? 'Sundry Debtors' : 'Sundry Creditors'}</span>
                 <span className="text-neutral-500"> · {p.occurrenceCount} row{p.occurrenceCount === 1 ? '' : 's'}</span>
                 {p.fuzzyMatches.length > 0 && (
-                  <span className="ml-2 text-amber-700 text-12">
+                  <span className="ml-2 text-warning text-12">
                     ⚠ similar to {p.fuzzyMatches.map((m) => `"${m.name}"`).join(', ')}
                   </span>
                 )}
@@ -528,12 +528,12 @@ function DerivedBatchPanel({
 
       {flags.length > 0 && (
         <details className="border-t border-neutral-100 pt-2">
-          <summary className="cursor-pointer text-13 font-medium text-amber-800">
+          <summary className="cursor-pointer text-13 font-medium text-warning">
             Row flags ({flags.length})
           </summary>
           <ul className="mt-2 space-y-1">
             {flags.map((f, i) => (
-              <li key={i} className="text-12 text-amber-800">
+              <li key={i} className="text-12 text-warning">
                 <span className="font-mono">R{f.rowNumber}</span> · <span className="font-medium">{f.kind}</span> — {f.message}
               </li>
             ))}
@@ -564,8 +564,8 @@ function DerivedBatchPanel({
                 const cls = classification[v.rowNumber];
                 const status = cls?.existence ?? 'new';
                 const statusTone =
-                  status === 'new' ? 'text-green-700' :
-                  status === 'changed' ? 'text-amber-700' :
+                  status === 'new' ? 'text-success' :
+                  status === 'changed' ? 'text-warning' :
                   'text-neutral-500';
                 return (
                   <tr key={v.rowNumber} className="border-b border-neutral-100">
@@ -583,13 +583,13 @@ function DerivedBatchPanel({
                     <td className="py-1 pr-3 text-neutral-700">
                       {v.partyName}
                       {v.partyLedgerId === null && (
-                        <span className="ml-1 text-11 text-amber-700">new</span>
+                        <span className="ml-1 text-11 text-warning">new</span>
                       )}
                     </td>
                     <td className="py-1 pr-3 text-neutral-500">{v.currency}</td>
                     <td className="py-1 pr-3 text-right font-mono">{inr(v.totalPaise)}</td>
                     <td className="py-1">
-                      {v.balanced ? <span className="text-green-700">✓</span> : <span className="text-red-700">✗</span>}
+                      {v.balanced ? <span className="text-success">✓</span> : <span className="text-danger">✗</span>}
                     </td>
                   </tr>
                 );
@@ -646,7 +646,7 @@ function SavedMappingRow({
         setErr(null);
         setConfirming(true);
       }}
-      className="text-11 px-2 py-0.5 border border-neutral-300 text-neutral-600 rounded hover:bg-red-50 hover:border-red-300 hover:text-red-700"
+      className="text-11 px-2 py-0.5 border border-neutral-300 text-neutral-600 rounded hover:bg-danger/10 hover:border-danger/50 hover:text-danger"
     >
       Delete
     </button>
@@ -657,7 +657,7 @@ function SavedMappingRow({
         type="button"
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteMut.mutate(); }}
         disabled={deleteMut.isPending}
-        className="text-11 px-2 py-0.5 border border-red-600 bg-red-600 text-white rounded disabled:opacity-50"
+        className="text-11 px-2 py-0.5 border border-danger bg-danger text-white rounded disabled:opacity-50"
       >
         {deleteMut.isPending ? 'Deleting…' : 'Yes'}
       </button>
@@ -686,7 +686,7 @@ function SavedMappingRow({
           <span className="text-neutral-500">{entries.length} columns mapped</span>
           <span className="text-neutral-400 ml-auto">v{mapping.version}</span>
           {summaryDelete}
-          {err && <span className="text-11 text-red-700 ml-1">{err}</span>}
+          {err && <span className="text-11 text-danger ml-1">{err}</span>}
         </summary>
         <div className="px-5 pb-2 pt-1 space-y-2">
           <div className="text-12 text-neutral-500">
@@ -729,7 +729,7 @@ function SavedMappingRow({
                   type="button"
                   onClick={() => deleteMut.mutate()}
                   disabled={deleteMut.isPending}
-                  className="text-12 px-2 py-0.5 border border-red-600 bg-red-600 text-white rounded disabled:opacity-50"
+                  className="text-12 px-2 py-0.5 border border-danger bg-danger text-white rounded disabled:opacity-50"
                 >
                   {deleteMut.isPending ? 'Deleting…' : 'Yes, delete'}
                 </button>
@@ -743,7 +743,7 @@ function SavedMappingRow({
                 </button>
               </>
             )}
-            {err && <span className="text-12 text-red-700">{err}</span>}
+            {err && <span className="text-12 text-danger">{err}</span>}
           </div>
         </div>
       </details>
@@ -753,8 +753,8 @@ function SavedMappingRow({
 
 function Stat({ label, value, tone }: { label: string; value: string; tone?: 'new' | 'warn' | 'muted' }) {
   const valueClass =
-    tone === 'new' ? 'text-green-700' :
-    tone === 'warn' ? 'text-amber-700' :
+    tone === 'new' ? 'text-success' :
+    tone === 'warn' ? 'text-warning' :
     tone === 'muted' ? 'text-neutral-500' :
     'text-neutral-900';
   return (
