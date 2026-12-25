@@ -12,7 +12,7 @@
  */
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   bookkeepingAccountingApi,
   IMPORT_TARGETS,
@@ -161,8 +161,9 @@ export function BookkeepingImportPage() {
         <h2 className="text-16 font-semibold text-neutral-900">Excel import</h2>
         <p className="text-13 text-neutral-500 mt-1">
           Upload the client's flat register — Sales or Purchase — and tell the app which columns
-          hold what. The mapping is saved per company + target, so next month you drop the file in
-          and skip this screen.
+          hold what. Groups, ledgers (parties, Sales, Purchases and every GST/Cess line) are created
+          automatically on commit; no manual matching. The mapping is saved per company + target,
+          so next month you drop the file in and skip this screen.
         </p>
       </div>
 
@@ -336,6 +337,7 @@ export function BookkeepingImportPage() {
       {derived && (
         <DerivedBatchPanel
           batch={derived}
+          companyId={companyId}
           commitPending={commitMut.isPending}
           commitResult={commitResult}
           onCommit={() => commitMut.mutate()}
@@ -357,11 +359,13 @@ function inr(paise: number): string {
 
 function DerivedBatchPanel({
   batch,
+  companyId,
   commitPending,
   commitResult,
   onCommit,
 }: {
   batch: ClassifiedBatch;
+  companyId: string;
   commitPending: boolean;
   commitResult: CommitImportResult | null;
   onCommit: () => void;
@@ -447,12 +451,44 @@ function DerivedBatchPanel({
         )}
         {commitResult && (
           <span className="text-13 text-green-700">
-            ✓ {commitResult.vouchersCreated} posted · {commitResult.ledgersCreated} party ledger{commitResult.ledgersCreated === 1 ? '' : 's'} created · {commitResult.vouchersSkipped} skipped
+            ✓ {commitResult.vouchersCreated} posted · {commitResult.ledgersCreated} ledger{commitResult.ledgersCreated === 1 ? '' : 's'} created · {commitResult.vouchersSkipped} skipped
           </span>
         )}
       </div>
         );
       })()}
+      {commitResult && commitResult.vouchersCreated > 0 && (
+        <div className="border-t border-neutral-100 pt-3">
+          <div className="text-11 uppercase tracking-[0.08em] text-neutral-500 mb-2">What's next</div>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to={`/workstation/services/bookkeeping/companies/${companyId}/reports/trial-balance`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Trial Balance →
+            </Link>
+            <Link
+              to={`/workstation/services/bookkeeping/companies/${companyId}/reports/profit-and-loss`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Profit &amp; Loss →
+            </Link>
+            <Link
+              to={`/workstation/services/bookkeeping/companies/${companyId}/reports/balance-sheet`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Balance Sheet →
+            </Link>
+            <Link
+              to={`/workstation/services/bookkeeping/companies/${companyId}/masters/ledgers`}
+              className="text-13 px-3 py-1.5 border border-neutral-300 rounded bg-white hover:bg-neutral-50"
+            >
+              Ledgers →
+            </Link>
+          </div>
+        </div>
+      )}
+
       {commitResult && commitResult.errors.length > 0 && (
         <details open className="border-l-2 border-red-500 bg-red-50 p-2">
           <summary className="cursor-pointer text-12 text-red-800 font-medium">

@@ -68,7 +68,9 @@ export const GST_LEDGER_SEEDS: GstLedgerSeed[] = [
   { name: 'Input CGST',  component: 'cgst', direction: 'input'  },
   { name: 'Input SGST',  component: 'sgst', direction: 'input'  },
   { name: 'Input IGST',  component: 'igst', direction: 'input'  },
+  { name: 'Input Cess',  component: 'cess', direction: 'input'  },
   { name: 'Output CGST', component: 'cgst', direction: 'output' },
   { name: 'Output SGST', component: 'sgst', direction: 'output' },
   { name: 'Output IGST', component: 'igst', direction: 'output' },
+  { name: 'Output Cess', component: 'cess', direction: 'output' },
 ]

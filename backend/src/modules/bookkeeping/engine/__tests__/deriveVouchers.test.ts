@@ -22,9 +22,11 @@ function emptyLedgers(): LedgerSnapshot {
     cgstOutputLedgerId: null,
     sgstOutputLedgerId: null,
     igstOutputLedgerId: null,
+    cessOutputLedgerId: null,
     cgstInputLedgerId: null,
     sgstInputLedgerId: null,
     igstInputLedgerId: null,
+    cessInputLedgerId: null,
   }
 }
 

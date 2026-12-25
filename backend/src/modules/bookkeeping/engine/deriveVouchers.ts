@@ -120,9 +120,11 @@ export interface LedgerSnapshot {
   cgstOutputLedgerId: string | null
   sgstOutputLedgerId: string | null
   igstOutputLedgerId: string | null
+  cessOutputLedgerId: string | null
   cgstInputLedgerId: string | null
   sgstInputLedgerId: string | null
   igstInputLedgerId: string | null
+  cessInputLedgerId: string | null
 }
 
 // --- Row shape ---------------------------------------------------------
@@ -430,7 +432,7 @@ function buildEntries(
     if (r.cgstPaise) entries.push(taxLine('cr', 'cgst_output', ledgers.cgstOutputLedgerId, 'Output CGST', r.cgstPaise))
     if (r.sgstPaise) entries.push(taxLine('cr', 'sgst_output', ledgers.sgstOutputLedgerId, 'Output SGST', r.sgstPaise))
     if (r.igstPaise) entries.push(taxLine('cr', 'igst_output', ledgers.igstOutputLedgerId, 'Output IGST', r.igstPaise))
-    if (r.cessPaise) entries.push(taxLine('cr', 'cess', null, 'Output Cess', r.cessPaise))
+    if (r.cessPaise) entries.push(taxLine('cr', 'cess', ledgers.cessOutputLedgerId, 'Output Cess', r.cessPaise))
   } else {
     entries.push({
       side: 'dr',
@@ -442,7 +444,7 @@ function buildEntries(
     if (r.cgstPaise) entries.push(taxLine('dr', 'cgst_input', ledgers.cgstInputLedgerId, 'Input CGST', r.cgstPaise))
     if (r.sgstPaise) entries.push(taxLine('dr', 'sgst_input', ledgers.sgstInputLedgerId, 'Input SGST', r.sgstPaise))
     if (r.igstPaise) entries.push(taxLine('dr', 'igst_input', ledgers.igstInputLedgerId, 'Input IGST', r.igstPaise))
-    if (r.cessPaise) entries.push(taxLine('dr', 'cess', null, 'Input Cess', r.cessPaise))
+    if (r.cessPaise) entries.push(taxLine('dr', 'cess', ledgers.cessInputLedgerId, 'Input Cess', r.cessPaise))
     entries.push({
       side: 'cr',
       role: 'party',
