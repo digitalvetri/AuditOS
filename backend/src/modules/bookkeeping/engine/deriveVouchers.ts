@@ -29,7 +29,7 @@ import { colLetterToIndex, type MappableField } from '../services/BookkeepingImp
 
 const FUZZY_THRESHOLD = 0.85
 
-export type DerivedVoucherType = 'sales' | 'purchase'
+export type DerivedVoucherType = 'sales' | 'purchase' | 'receipt' | 'payment'
 
 export interface DerivedEntry {
   side: 'dr' | 'cr'
@@ -44,6 +44,13 @@ export interface DerivedEntry {
     | 'sgst_input'
     | 'igst_input'
     | 'cess'
+    | 'tds'
+    | 'tcs'
+    | 'discount'
+    | 'round_off'
+    | 'freight'
+    | 'bank'
+    | 'cash'
   /**
    * The ledger this line will post to. `null` when the party ledger is a
    * proposal that has not yet been created — the preview UI shows the
@@ -61,6 +68,18 @@ export interface DerivedVoucher {
   type: DerivedVoucherType
   date: string | null
   invoiceOrBillNo: string | null
+  /** Reference number carried on the source row — e.g. customer PO,
+   *  supplier quote. Distinct from invoiceOrBillNo so re-import keys
+   *  stay correct. Null when the file has no reference column. */
+  referenceNumber: string | null
+  /** Free-text narration the operator mapped from the file. Overrides
+   *  the default "Imported from <file>" string at commit time. */
+  narration: string | null
+  /** 2-digit state code (GSTR1 column). Null when not mapped. */
+  placeOfSupply: string | null
+  /** Reverse-charge flag from the row — truthy if the cell parses as
+   *  Y / Yes / 1 / true. Flips output taxes to input taxes on sales rows. */
+  reverseCharge: boolean
   partyName: string
   partyLedgerId: string | null
   currency: string
@@ -79,6 +98,8 @@ export type FlagKind =
   | 'unbalanced'
   | 'no_sales_ledger'
   | 'no_purchase_ledger'
+  | 'no_bank_or_cash_ledger'
+  | 'unknown_override_ledger'
 
 export interface RowFlag {
   rowNumber: number
@@ -115,6 +136,15 @@ export interface DerivedBatch {
  */
 export interface LedgerSnapshot {
   parties: MatchCandidate[] // Sundry Debtors / Creditors — anything party-shaped
+  /** Every ledger under Sales Accounts — lets a `sales_ledger` column
+   *  override route the row to a specific one (e.g. "Sales — Services"). */
+  salesLedgers: MatchCandidate[]
+  /** Every ledger under Purchase Accounts — same override purpose. */
+  purchaseLedgers: MatchCandidate[]
+  /** Every ledger under Bank Accounts / Cash-in-Hand — receipt/payment
+   *  rows pick one by name via `bank_ledger` / `cash_ledger`. */
+  bankLedgers: MatchCandidate[]
+  cashLedgers: MatchCandidate[]
   salesLedgerId: string | null
   purchaseLedgerId: string | null
   cgstOutputLedgerId: string | null
@@ -125,6 +155,15 @@ export interface LedgerSnapshot {
   sgstInputLedgerId: string | null
   igstInputLedgerId: string | null
   cessInputLedgerId: string | null
+  /** TDS payable + TCS payable — Duties & Taxes. Seeded by bootstrap. */
+  tdsLedgerId: string | null
+  tcsLedgerId: string | null
+  /** Reconciliation lines — Indirect Expenses (Discount Allowed / Round
+   *  Off / Freight Outward). Seeded by bootstrap so a row with any of
+   *  these columns mapped posts cleanly. */
+  discountLedgerId: string | null
+  roundOffLedgerId: string | null
+  freightLedgerId: string | null
 }
 
 // --- Row shape ---------------------------------------------------------
@@ -151,17 +190,11 @@ export function deriveBatch(rows: string[][], opts: DeriveOptions): DerivedBatch
   let totalPaise = 0
 
   const indexByField = buildIndexByField(opts.columnMap)
-  const type: DerivedVoucherType | null =
-    opts.target === 'sales_register' ? 'sales' :
+  const type: DerivedVoucherType =
+    opts.target === 'sales_register'    ? 'sales'    :
     opts.target === 'purchase_register' ? 'purchase' :
-    null
-
-  // Receipts / payments come later — spec §3.2 defers them to the
-  // Tally-export split logic reuse. Return an empty batch so the caller
-  // can display "not derived yet" for those targets.
-  if (!type) {
-    return { vouchers: [], proposals: [], flags: [], totals: { rowsScanned: rows.length, rowsDerived: 0, totalPaise: 0, currencies: [] } }
-  }
+    opts.target === 'receipt_register'  ? 'receipt'  :
+    'payment'
 
   let rowsScanned = 0
   let rowsDerived = 0
@@ -186,9 +219,14 @@ export function deriveBatch(rows: string[][], opts: DeriveOptions): DerivedBatch
     if (foreignBaseFlag) flags.push(foreignBaseFlag)
 
     const amountPaise = raw.amountInrPaise ?? raw.totalPaise ?? 0
-    const taxableValue = raw.taxableValuePaise ?? amountPaise - sumTaxes(raw)
+    // Discount reduces the taxable value — the sheet's `taxable_value`
+    // column (when mapped) is already net-of-discount by convention, so
+    // we only subtract when the operator did NOT map taxable_value.
+    const taxableFromTotal = amountPaise - sumTaxes(raw) - raw.tdsPaise - raw.tcsPaise
+      - raw.freightPaise - raw.roundOffPaise + raw.discountPaise
+    const taxableValue = raw.taxableValuePaise ?? taxableFromTotal
 
-    const partyName = (type === 'sales' ? raw.customer : raw.supplier) ?? ''
+    const partyName = extractPartyName(type, raw)
     if (partyName) {
       const key = normalizeParty(partyName)
       const existing = partyCounts.get(key)
@@ -198,7 +236,21 @@ export function deriveBatch(rows: string[][], opts: DeriveOptions): DerivedBatch
 
     const partyLedgerId = resolvePartyLedger(partyName, opts.ledgers.parties)
 
-    const entries = buildEntries(type, raw, amountPaise, taxableValue, partyLedgerId, partyName, opts.ledgers)
+    const buildCtx: BuildContext = {
+      type,
+      raw,
+      totalPaise: amountPaise,
+      taxableValue,
+      partyLedgerId,
+      partyName,
+      ledgers: opts.ledgers,
+    }
+    const entries = buildEntries(buildCtx)
+    // Routing overrides that resolved to an existing ledger produce a
+    // readable flag so the preview can show "will auto-create X" ahead
+    // of commit.
+    const overrideFlag = checkOverrides(rowNumber, raw, opts.ledgers)
+    if (overrideFlag) flags.push(overrideFlag)
     const balanced = isBalanced(entries)
     if (!balanced) {
       flags.push({ rowNumber, kind: 'unbalanced',
@@ -209,7 +261,11 @@ export function deriveBatch(rows: string[][], opts: DeriveOptions): DerivedBatch
       rowNumber,
       type,
       date: raw.date,
-      invoiceOrBillNo: raw.invoiceNo ?? raw.billNo ?? null,
+      invoiceOrBillNo: raw.voucherNo ?? raw.invoiceNo ?? raw.billNo ?? null,
+      referenceNumber: raw.referenceNo,
+      narration: raw.narration ?? raw.description,
+      placeOfSupply: raw.placeOfSupply,
+      reverseCharge: raw.reverseCharge,
       partyName,
       partyLedgerId,
       currency,
@@ -225,8 +281,12 @@ export function deriveBatch(rows: string[][], opts: DeriveOptions): DerivedBatch
 
   // Compile party proposals — every party seen in the file that did NOT
   // resolve to an existing ledger. Fuzzy candidates attached per §3.3.
+  // Proposal group routes by voucher type: sales/receipt → debtor;
+  // purchase/payment → creditor. The latter two were previously impossible
+  // to reach because receipt/payment were a stub.
   const proposals: PartyProposal[] = []
-  const group: PartyProposal['group'] = type === 'sales' ? 'sundry_debtors' : 'sundry_creditors'
+  const group: PartyProposal['group'] =
+    type === 'sales' || type === 'receipt' ? 'sundry_debtors' : 'sundry_creditors'
   for (const [normalized, { name, count }] of partyCounts) {
     const partyLedgerId = resolvePartyLedger(name, opts.ledgers.parties)
     if (partyLedgerId) continue // already an exact match, no proposal needed
@@ -265,20 +325,46 @@ function buildIndexByField(map: Record<string, MappableField>): Partial<Record<M
 
 interface RawRow {
   date: string | null
+  voucherNo: string | null
   invoiceNo: string | null
   billNo: string | null
+  referenceNo: string | null
+  narration: string | null
+  description: string | null
   customer: string | null
   supplier: string | null
+  gstin: string | null
+  placeOfSupply: string | null
+  reverseCharge: boolean
   currency: string
   foreignAmountMinor: number | null
   exchangeRate: string | null
   amountInrPaise: number | null
   taxableValuePaise: number | null
+  discountPaise: number
+  freightPaise: number
+  roundOffPaise: number // signed (±)
   cgstPaise: number
   sgstPaise: number
   igstPaise: number
   cessPaise: number
+  tdsPaise: number
+  tcsPaise: number
   totalPaise: number | null
+  // Routing overrides — ledger names the operator asked to post to. When
+  // set, these replace the snapshot default (and are auto-created under
+  // the right primary group at commit time if missing).
+  salesLedgerOverride: string | null
+  purchaseLedgerOverride: string | null
+  partyLedgerOverride: string | null
+  bankLedgerOverride: string | null
+  cashLedgerOverride: string | null
+  // Line-item fields — carried on the voucher for display + reporting;
+  // not used to build stock entries yet (that lives in the inventory
+  // slice of §3.6).
+  itemName: string | null
+  hsn: string | null
+  sac: string | null
 }
 
 function extractRow(row: string[], idx: Partial<Record<MappableField, number>>): RawRow {
@@ -287,23 +373,52 @@ function extractRow(row: string[], idx: Partial<Record<MappableField, number>>):
     if (i === undefined) return ''
     return (row[i] ?? '').trim()
   }
+  const narration = cell('narration') || null
+  const description = cell('description') || null
   return {
     date: cell('date') || null,
+    voucherNo: cell('voucher_no') || null,
     invoiceNo: cell('invoice_no') || null,
     billNo: cell('bill_no') || null,
+    referenceNo: cell('reference_no') || null,
+    narration,
+    description,
     customer: cell('customer') || null,
     supplier: cell('supplier') || null,
+    gstin: cell('gstin') || null,
+    placeOfSupply: cell('place_of_supply') || null,
+    reverseCharge: parseFlag(cell('reverse_charge')),
     currency: cell('currency') || 'INR',
     foreignAmountMinor: toMinorUnits(cell('foreign_amount')),
     exchangeRate: cell('exchange_rate') || null,
     amountInrPaise: toPaise(cell('amount_inr')),
     taxableValuePaise: toPaise(cell('taxable_value')),
+    discountPaise: toPaise(cell('discount')) ?? 0,
+    freightPaise: toPaise(cell('freight')) ?? 0,
+    // Round-off can be negative — the paise parser keeps the sign.
+    roundOffPaise: toPaise(cell('round_off')) ?? 0,
     cgstPaise: toPaise(cell('cgst')) ?? 0,
     sgstPaise: toPaise(cell('sgst')) ?? 0,
     igstPaise: toPaise(cell('igst')) ?? 0,
     cessPaise: toPaise(cell('cess')) ?? 0,
+    tdsPaise: toPaise(cell('tds')) ?? 0,
+    tcsPaise: toPaise(cell('tcs')) ?? 0,
     totalPaise: toPaise(cell('total')),
+    salesLedgerOverride: cell('sales_ledger') || null,
+    purchaseLedgerOverride: cell('purchase_ledger') || null,
+    partyLedgerOverride: cell('party_ledger') || null,
+    bankLedgerOverride: cell('bank_ledger') || null,
+    cashLedgerOverride: cell('cash_ledger') || null,
+    itemName: cell('item_name') || null,
+    hsn: cell('hsn') || null,
+    sac: cell('sac') || null,
   }
+}
+
+/** Y / Yes / 1 / true / TRUE → true; everything else (including empty) → false. */
+function parseFlag(raw: string): boolean {
+  const s = (raw ?? '').trim().toLowerCase()
+  return s === 'y' || s === 'yes' || s === '1' || s === 'true' || s === 't'
 }
 
 /**
@@ -388,72 +503,265 @@ function validateRow(rowNumber: number, r: RawRow, type: DerivedVoucherType, led
     flags.push({ rowNumber, kind: 'missing_amount',
       message: `Row ${rowNumber}: neither the Amount (INR) nor Total column has a value.` })
   }
-  const partyName = type === 'sales' ? r.customer : r.supplier
+  const partyName = extractPartyName(type, r)
   if (!partyName) {
+    const col =
+      type === 'sales' || type === 'receipt' ? 'Customer' :
+      'Supplier'
     flags.push({ rowNumber, kind: 'missing_party',
-      message: `Row ${rowNumber}: the ${type === 'sales' ? 'Customer' : 'Supplier'} column is empty.` })
+      message: `Row ${rowNumber}: the ${col} column is empty.` })
   }
-  if (type === 'sales' && !ledgers.salesLedgerId) {
+  if (type === 'sales' && !ledgers.salesLedgerId && !r.salesLedgerOverride) {
     flags.push({ rowNumber, kind: 'no_sales_ledger',
       message: `No Sales ledger is configured on this company — create one under Sales Accounts before importing.` })
   }
-  if (type === 'purchase' && !ledgers.purchaseLedgerId) {
+  if (type === 'purchase' && !ledgers.purchaseLedgerId && !r.purchaseLedgerOverride) {
     flags.push({ rowNumber, kind: 'no_purchase_ledger',
       message: `No Purchases ledger is configured on this company — create one under Purchase Accounts before importing.` })
+  }
+  // Receipt / payment need a bank or cash ledger — either from the row's
+  // override column or at least one existing ledger in Bank Accounts /
+  // Cash-in-Hand. If none are available the row can't post.
+  if ((type === 'receipt' || type === 'payment') &&
+      !r.bankLedgerOverride && !r.cashLedgerOverride &&
+      ledgers.bankLedgers.length === 0 && ledgers.cashLedgers.length === 0) {
+    flags.push({ rowNumber, kind: 'no_bank_or_cash_ledger',
+      message: `No Bank or Cash ledger exists on this company — add one under Bank Accounts or Cash-in-Hand before importing receipts / payments, or map a column to Bank/Cash ledger.` })
   }
   return flags
 }
 
-function buildEntries(
-  type: DerivedVoucherType,
-  r: RawRow,
-  totalPaise: number,
-  taxableValue: number,
-  partyLedgerId: string | null,
-  partyName: string,
-  ledgers: LedgerSnapshot,
-): DerivedEntry[] {
-  const entries: DerivedEntry[] = []
-  if (type === 'sales') {
-    entries.push({
-      side: 'dr',
-      role: 'party',
-      ledgerId: partyLedgerId,
-      displayLabel: partyName || '(missing customer)',
-      amountPaise: totalPaise,
-    })
-    entries.push({
-      side: 'cr',
-      role: 'sales',
-      ledgerId: ledgers.salesLedgerId,
-      displayLabel: 'Sales',
-      amountPaise: taxableValue,
-    })
-    if (r.cgstPaise) entries.push(taxLine('cr', 'cgst_output', ledgers.cgstOutputLedgerId, 'Output CGST', r.cgstPaise))
-    if (r.sgstPaise) entries.push(taxLine('cr', 'sgst_output', ledgers.sgstOutputLedgerId, 'Output SGST', r.sgstPaise))
-    if (r.igstPaise) entries.push(taxLine('cr', 'igst_output', ledgers.igstOutputLedgerId, 'Output IGST', r.igstPaise))
-    if (r.cessPaise) entries.push(taxLine('cr', 'cess', ledgers.cessOutputLedgerId, 'Output Cess', r.cessPaise))
-  } else {
-    entries.push({
-      side: 'dr',
-      role: 'purchase',
-      ledgerId: ledgers.purchaseLedgerId,
-      displayLabel: 'Purchases',
-      amountPaise: taxableValue,
-    })
-    if (r.cgstPaise) entries.push(taxLine('dr', 'cgst_input', ledgers.cgstInputLedgerId, 'Input CGST', r.cgstPaise))
-    if (r.sgstPaise) entries.push(taxLine('dr', 'sgst_input', ledgers.sgstInputLedgerId, 'Input SGST', r.sgstPaise))
-    if (r.igstPaise) entries.push(taxLine('dr', 'igst_input', ledgers.igstInputLedgerId, 'Input IGST', r.igstPaise))
-    if (r.cessPaise) entries.push(taxLine('dr', 'cess', ledgers.cessInputLedgerId, 'Input Cess', r.cessPaise))
-    entries.push({
-      side: 'cr',
-      role: 'party',
-      ledgerId: partyLedgerId,
-      displayLabel: partyName || '(missing supplier)',
-      amountPaise: totalPaise,
-    })
+/** Context object for buildEntries — keeps the call-site tidy as the
+ *  number of arguments grew beyond what a plain signature reads well. */
+interface BuildContext {
+  type: DerivedVoucherType
+  raw: RawRow
+  totalPaise: number
+  taxableValue: number
+  partyLedgerId: string | null
+  partyName: string
+  ledgers: LedgerSnapshot
+}
+
+function buildEntries(ctx: BuildContext): DerivedEntry[] {
+  switch (ctx.type) {
+    case 'sales':    return buildSalesEntries(ctx)
+    case 'purchase': return buildPurchaseEntries(ctx)
+    case 'receipt':  return buildReceiptEntries(ctx)
+    case 'payment':  return buildPaymentEntries(ctx)
   }
+}
+
+function buildSalesEntries(ctx: BuildContext): DerivedEntry[] {
+  const { raw: r, totalPaise, taxableValue, ledgers } = ctx
+  // Reverse charge on a sales row flips tax direction (buyer owes RCM).
+  // We still debit the party for the gross total; the tax lines land on
+  // the INPUT side so the engine's GSTR reports reflect RCM correctly.
+  const rcm = r.reverseCharge
+  const entries: DerivedEntry[] = []
+  entries.push(partyEntry('dr', ctx, 'customer'))
+  entries.push({
+    side: 'cr', role: 'sales',
+    ledgerId: resolveSalesLedger(r, ledgers),
+    displayLabel: r.salesLedgerOverride ?? 'Sales',
+    amountPaise: taxableValue,
+  })
+  if (r.cgstPaise) entries.push(taxLine('cr', rcm ? 'cgst_input' : 'cgst_output',
+    rcm ? ledgers.cgstInputLedgerId : ledgers.cgstOutputLedgerId,
+    rcm ? 'Input CGST (RCM)' : 'Output CGST', r.cgstPaise))
+  if (r.sgstPaise) entries.push(taxLine('cr', rcm ? 'sgst_input' : 'sgst_output',
+    rcm ? ledgers.sgstInputLedgerId : ledgers.sgstOutputLedgerId,
+    rcm ? 'Input SGST (RCM)' : 'Output SGST', r.sgstPaise))
+  if (r.igstPaise) entries.push(taxLine('cr', rcm ? 'igst_input' : 'igst_output',
+    rcm ? ledgers.igstInputLedgerId : ledgers.igstOutputLedgerId,
+    rcm ? 'Input IGST (RCM)' : 'Output IGST', r.igstPaise))
+  if (r.cessPaise) entries.push(taxLine('cr', 'cess',
+    rcm ? ledgers.cessInputLedgerId : ledgers.cessOutputLedgerId,
+    rcm ? 'Input Cess (RCM)' : 'Output Cess', r.cessPaise))
+  if (r.freightPaise) entries.push({
+    side: 'cr', role: 'freight',
+    ledgerId: ledgers.freightLedgerId, displayLabel: 'Freight / Charges',
+    amountPaise: r.freightPaise,
+  })
+  if (r.discountPaise) entries.push({
+    side: 'dr', role: 'discount',
+    ledgerId: ledgers.discountLedgerId, displayLabel: 'Discount Allowed',
+    amountPaise: r.discountPaise,
+  })
+  if (r.roundOffPaise) addRoundOff(entries, r.roundOffPaise, ledgers)
+  if (r.tdsPaise) entries.push({
+    side: 'dr', role: 'tds',
+    ledgerId: ledgers.tdsLedgerId, displayLabel: 'TDS',
+    amountPaise: r.tdsPaise,
+  })
+  if (r.tcsPaise) entries.push({
+    side: 'cr', role: 'tcs',
+    ledgerId: ledgers.tcsLedgerId, displayLabel: 'TCS',
+    amountPaise: r.tcsPaise,
+  })
+  void totalPaise
   return entries
+}
+
+function buildPurchaseEntries(ctx: BuildContext): DerivedEntry[] {
+  const { raw: r, taxableValue, ledgers } = ctx
+  const entries: DerivedEntry[] = []
+  entries.push({
+    side: 'dr', role: 'purchase',
+    ledgerId: resolvePurchaseLedger(r, ledgers),
+    displayLabel: r.purchaseLedgerOverride ?? 'Purchases',
+    amountPaise: taxableValue,
+  })
+  if (r.cgstPaise) entries.push(taxLine('dr', 'cgst_input', ledgers.cgstInputLedgerId, 'Input CGST', r.cgstPaise))
+  if (r.sgstPaise) entries.push(taxLine('dr', 'sgst_input', ledgers.sgstInputLedgerId, 'Input SGST', r.sgstPaise))
+  if (r.igstPaise) entries.push(taxLine('dr', 'igst_input', ledgers.igstInputLedgerId, 'Input IGST', r.igstPaise))
+  if (r.cessPaise) entries.push(taxLine('dr', 'cess', ledgers.cessInputLedgerId, 'Input Cess', r.cessPaise))
+  if (r.freightPaise) entries.push({
+    side: 'dr', role: 'freight',
+    ledgerId: ledgers.freightLedgerId, displayLabel: 'Freight / Charges',
+    amountPaise: r.freightPaise,
+  })
+  if (r.discountPaise) entries.push({
+    side: 'cr', role: 'discount',
+    ledgerId: ledgers.discountLedgerId, displayLabel: 'Discount Received',
+    amountPaise: r.discountPaise,
+  })
+  if (r.roundOffPaise) addRoundOff(entries, r.roundOffPaise, ledgers)
+  if (r.tdsPaise) entries.push({
+    side: 'cr', role: 'tds',
+    ledgerId: ledgers.tdsLedgerId, displayLabel: 'TDS',
+    amountPaise: r.tdsPaise,
+  })
+  if (r.tcsPaise) entries.push({
+    side: 'dr', role: 'tcs',
+    ledgerId: ledgers.tcsLedgerId, displayLabel: 'TCS',
+    amountPaise: r.tcsPaise,
+  })
+  entries.push(partyEntry('cr', ctx, 'supplier'))
+  return entries
+}
+
+function buildReceiptEntries(ctx: BuildContext): DerivedEntry[] {
+  // Money in: Dr Bank/Cash, Cr Party. Simplest two-line voucher the
+  // posting engine will accept; no GST on receipt rows by convention.
+  const { raw: r, totalPaise, ledgers } = ctx
+  const bankLike = resolveBankOrCashLedger(r, ledgers)
+  const entries: DerivedEntry[] = []
+  entries.push({ side: 'dr', ...bankLike, amountPaise: totalPaise })
+  entries.push(partyEntry('cr', ctx, 'customer'))
+  return entries
+}
+
+function buildPaymentEntries(ctx: BuildContext): DerivedEntry[] {
+  // Money out: Dr Party, Cr Bank/Cash.
+  const { raw: r, totalPaise, ledgers } = ctx
+  const bankLike = resolveBankOrCashLedger(r, ledgers)
+  const entries: DerivedEntry[] = []
+  entries.push(partyEntry('dr', ctx, 'supplier'))
+  entries.push({ side: 'cr', ...bankLike, amountPaise: totalPaise })
+  return entries
+}
+
+function addRoundOff(entries: DerivedEntry[], paise: number, ledgers: LedgerSnapshot) {
+  // Sign rule: + lands on the credit side of the voucher (bump P&L
+  // income), − on the debit side (bump P&L expense). |paise| is what
+  // we book; the SIGN determines which side.
+  const positive = paise > 0
+  entries.push({
+    side: positive ? 'cr' : 'dr',
+    role: 'round_off',
+    ledgerId: ledgers.roundOffLedgerId,
+    displayLabel: 'Round Off',
+    amountPaise: Math.abs(paise),
+  })
+}
+
+function partyEntry(side: 'dr' | 'cr', ctx: BuildContext, col: 'customer' | 'supplier'): DerivedEntry {
+  const fallback = col === 'customer' ? '(missing customer)' : '(missing supplier)'
+  // ctx.partyName already reflects the party_ledger override when the
+  // operator mapped one (see extractPartyName), so this entry always
+  // points at the right ledger — snapshot match if the override already
+  // exists as a party ledger, otherwise null → auto-created on commit
+  // under Sundry Debtors / Creditors via the normal proposal flow.
+  return {
+    side,
+    role: 'party',
+    ledgerId: ctx.partyLedgerId,
+    displayLabel: ctx.partyName || fallback,
+    amountPaise: ctx.totalPaise,
+  }
+}
+
+function resolveSalesLedger(r: RawRow, ledgers: LedgerSnapshot): string | null {
+  if (r.salesLedgerOverride) return findByName(ledgers.salesLedgers, r.salesLedgerOverride)
+  return ledgers.salesLedgerId
+}
+
+function resolvePurchaseLedger(r: RawRow, ledgers: LedgerSnapshot): string | null {
+  if (r.purchaseLedgerOverride) return findByName(ledgers.purchaseLedgers, r.purchaseLedgerOverride)
+  return ledgers.purchaseLedgerId
+}
+
+/** Pick the row's bank/cash ledger. Priority: bank override > cash
+ *  override > first bank ledger > first cash ledger. The role and
+ *  display label follow the source so a cash receipt is clearly a
+ *  cash entry in the preview. */
+function resolveBankOrCashLedger(r: RawRow, ledgers: LedgerSnapshot): {
+  role: DerivedEntry['role']; ledgerId: string | null; displayLabel: string
+} {
+  if (r.bankLedgerOverride)
+    return { role: 'bank', ledgerId: findByName(ledgers.bankLedgers, r.bankLedgerOverride), displayLabel: r.bankLedgerOverride }
+  if (r.cashLedgerOverride)
+    return { role: 'cash', ledgerId: findByName(ledgers.cashLedgers, r.cashLedgerOverride), displayLabel: r.cashLedgerOverride }
+  const firstBank = ledgers.bankLedgers[0]
+  if (firstBank) return { role: 'bank', ledgerId: firstBank.ledgerId, displayLabel: firstBank.name }
+  const firstCash = ledgers.cashLedgers[0]
+  if (firstCash) return { role: 'cash', ledgerId: firstCash.ledgerId, displayLabel: firstCash.name }
+  return { role: 'bank', ledgerId: null, displayLabel: 'Bank / Cash' }
+}
+
+/** Case-insensitive, normalised lookup against a candidate list. */
+function findByName(list: MatchCandidate[], name: string): string | null {
+  const lower = name.trim().toLowerCase()
+  for (const c of list) if (c.name.trim().toLowerCase() === lower) return c.ledgerId
+  const target = normalizeParty(name)
+  for (const c of list) if (normalizeParty(c.name) === target) return c.ledgerId
+  return null
+}
+
+/** The sales/purchase/bank/cash overrides may name a ledger the company
+ *  does not have yet — surface a flag so the operator knows the import
+ *  will auto-create it on commit. */
+function checkOverrides(rowNumber: number, r: RawRow, ledgers: LedgerSnapshot): RowFlag | null {
+  const check = (override: string | null, list: MatchCandidate[], label: string) => {
+    if (!override) return null
+    if (findByName(list, override)) return null
+    return `${label} "${override}"`
+  }
+  const missing = [
+    check(r.salesLedgerOverride, ledgers.salesLedgers, 'Sales ledger'),
+    check(r.purchaseLedgerOverride, ledgers.purchaseLedgers, 'Purchase ledger'),
+    check(r.bankLedgerOverride, ledgers.bankLedgers, 'Bank ledger'),
+    check(r.cashLedgerOverride, ledgers.cashLedgers, 'Cash ledger'),
+  ].filter((v): v is string => Boolean(v))
+  if (missing.length === 0) return null
+  return {
+    rowNumber,
+    kind: 'unknown_override_ledger',
+    message: `Row ${rowNumber}: ${missing.join(', ')} not found — will be created on commit.`,
+  }
+}
+
+function extractPartyName(type: DerivedVoucherType, r: RawRow): string {
+  // Party ledger override takes precedence: if the operator mapped a
+  // column that says "route this row to <this exact ledger>", use that
+  // name for the ledger lookup, the display, and the proposal. The
+  // customer / supplier name becomes narration-only (not a ledger).
+  if (r.partyLedgerOverride) return r.partyLedgerOverride
+  // Receipts come from a customer; payments go to a supplier. Fall back
+  // to the opposite column if the sheet only populated one party column.
+  if (type === 'sales' || type === 'receipt') return r.customer ?? r.supplier ?? ''
+  return r.supplier ?? r.customer ?? ''
 }
 
 function taxLine(side: 'dr' | 'cr', role: DerivedEntry['role'], ledgerId: string | null, label: string, amount: number): DerivedEntry {
