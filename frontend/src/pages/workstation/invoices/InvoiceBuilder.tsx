@@ -9,7 +9,7 @@ import { GstModePrompt, GstModeSwitch } from '@/modules/workstation/GstMode';
 import { downloadFile } from '@/modules/workstation/invoices/download';
 import {
   BLOCK_LABEL, DEFAULT_COMPANY, DEFAULT_FOOTER_NOTE, DEFAULT_LAYOUT, DEFAULT_NOTES,
-  STATES, blockId, computeTotals, defaultBlocks, inrAmount, lineKey, newLine, stateName,
+  STATES, blockId, computeTotals, defaultBlocks, inrAmount, lineKey, newLine, savedBlocks, stateName,
   type BlockSpec, type CompanyInfo, type LayoutConfig, type Line,
 } from '@/modules/workstation/invoices/document';
 import { InvoiceDocument, type InvoiceDoc } from './InvoiceDocument';
@@ -85,9 +85,6 @@ export function InvoiceBuilderPage() {
   const [savedInterState, setSavedInterState] = useState(false);
   const [billingName, setBillingName] = useState('');
   const [billingAddress, setBillingAddress] = useState('');
-  const [shipSame, setShipSame] = useState(true);
-  const [shippingName, setShippingName] = useState('');
-  const [shippingAddress, setShippingAddress] = useState('');
   const [customerGstin, setCustomerGstin] = useState('');
   const [discountText, setDiscountText] = useState('');
   const [notes, setNotes] = useState(DEFAULT_NOTES);
@@ -133,9 +130,6 @@ export function InvoiceBuilderPage() {
     setGstChoice(saved.gst_applicable ?? true);
     setBillingName(saved.billing_name ?? '');
     setBillingAddress(saved.billing_address ?? '');
-    setShipSame(saved.ship_same_as_bill);
-    setShippingName(saved.shipping_name ?? '');
-    setShippingAddress(saved.shipping_address ?? '');
     setCustomerGstin(saved.customer_gstin ?? '');
     setDiscountText(saved.discount_paise ? String(saved.discount_paise / 100) : '');
     setNotes(saved.notes ?? '');
@@ -148,9 +142,7 @@ export function InvoiceBuilderPage() {
     setQrImage(saved.qr_image ?? null);
     setCompany({ ...DEFAULT_COMPANY, ...(cfg.company ?? {}) });
     setLayout({ ...DEFAULT_LAYOUT, ...cfg });
-    if (Array.isArray(saved.block_config) && saved.block_config.length) {
-      setBlocks(saved.block_config as unknown as BlockSpec[]);
-    }
+    setBlocks(savedBlocks(saved.block_config, saved.is_editable));
     setLines(saved.items.map((i) => ({
       key: lineKey(),
       itemName: i.item_name,
@@ -290,8 +282,9 @@ export function InvoiceBuilderPage() {
     isInterState,
     gstApplicable,
     billingName, billingAddress,
-    shippingName: shipSame ? billingName : shippingName,
-    shippingAddress: shipSame ? billingAddress : shippingAddress,
+    // Only an invoice already issued with a Ship To block still prints these.
+    shippingName: saved?.shipping_name ?? '',
+    shippingAddress: saved?.shipping_address ?? '',
     customerGstin,
     lines: effLines, totals, notes, bank,
     signatoryName, signatoryDesignation, footerNote,
@@ -343,9 +336,6 @@ export function InvoiceBuilderPage() {
       // Blank while the organization's record could not be read: null lets the
       // server fill the organization's address instead of storing nothing.
       billing_address: billingAddress || (billedOrg && !orgRecord ? null : billingAddress),
-      ship_same_as_bill: shipSame,
-      shipping_name: shipSame ? null : shippingName,
-      shipping_address: shipSame ? null : shippingAddress,
       customer_gstin: customerGstin,
       bank_account_id: bankAccountId || null,
       client_service_id: clientServiceId || null,
@@ -511,9 +501,6 @@ export function InvoiceBuilderPage() {
                 isInterState={isInterState} firm={firmQ.data ?? null} isAdmin={isAdmin}
                 billingName={billingName} setBillingName={setBillingName}
                 billingAddress={billingAddress} setBillingAddress={setBillingAddress}
-                shipSame={shipSame} setShipSame={setShipSame}
-                shippingName={shippingName} setShippingName={setShippingName}
-                shippingAddress={shippingAddress} setShippingAddress={setShippingAddress}
                 customerGstin={customerGstin} setCustomerGstin={setCustomerGstin}
                 err={err}
                 links={<InvoiceLinks clientId={clientId}
@@ -739,9 +726,6 @@ function DetailsTab(p: {
   isInterState: boolean; firm: FirmGst | null; isAdmin: boolean;
   billingName: string; setBillingName: (v: string) => void;
   billingAddress: string; setBillingAddress: (v: string) => void;
-  shipSame: boolean; setShipSame: (v: boolean) => void;
-  shippingName: string; setShippingName: (v: string) => void;
-  shippingAddress: string; setShippingAddress: (v: string) => void;
   customerGstin: string; setCustomerGstin: (v: string) => void;
   err: (k: string) => string | undefined;
   links?: React.ReactNode;
@@ -823,22 +807,6 @@ function DetailsTab(p: {
       <Field label="Customer GSTIN">
         <input className={inputClass} value={p.customerGstin} onChange={(e) => p.setCustomerGstin(e.target.value.toUpperCase())} />
       </Field>
-
-      <div className="text-13 font-semibold text-neutral-800 mt-4 mb-2">Ship to</div>
-      <label className="flex items-center gap-2 text-13 mb-2">
-        <input type="checkbox" checked={p.shipSame} onChange={(e) => p.setShipSame(e.target.checked)} />
-        Same as Bill To
-      </label>
-      {!p.shipSame ? (
-        <>
-          <Field label="Shipping name">
-            <input className={inputClass} value={p.shippingName} onChange={(e) => p.setShippingName(e.target.value)} />
-          </Field>
-          <Field label="Shipping address">
-            <textarea className={textareaClass} rows={3} value={p.shippingAddress} onChange={(e) => p.setShippingAddress(e.target.value)} />
-          </Field>
-        </>
-      ) : null}
 
       <p className="text-12 text-neutral-500 mt-3">
         These are the invoice's own copies. Editing them here never changes the client master, and the

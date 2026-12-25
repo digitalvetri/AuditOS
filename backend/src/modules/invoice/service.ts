@@ -7,6 +7,7 @@ import type { Scope } from '../../platform/rbac/matrix.js'
 import { assignedClientIds, assertCanSeeClient } from '../../platform/workstation/scope.js'
 import { nextInvoiceNumber } from '../../platform/workstation/codes.js'
 import { employeeMap } from '../../api/workstation.serialize.js'
+import { blocksForStorage } from './blocks.js'
 import { computeTotals, invoiceAmountInWords, paymentState, type LineInput } from './totals.js'
 import { addPayment, removePayment, type PaymentInput } from './payments.js'
 import { addRefund, refundToApi, removeRefund, type RefundInput } from './refunds.js'
@@ -518,7 +519,7 @@ export const InvoiceService = {
           notes: input.notes ?? null,
           templateId: input.templateId ?? 'tax-invoice',
           layoutConfig: (input.layoutConfig ?? undefined) as Prisma.InputJsonValue,
-          blockConfig: (input.blockConfig ?? undefined) as Prisma.InputJsonValue,
+          blockConfig: blocksForStorage(input.blockConfig),
           bankAccountId: bank?.id ?? null,
           /* Prisma reads `undefined` as "leave this column alone", which is
              exactly wrong when clearing: the previous snapshot would survive
@@ -762,7 +763,7 @@ export async function createInvoiceRecord(
       notes: notesFor(input.notes, party, Boolean(meta.recurringProfileId || meta.quotationId)),
       templateId: input.templateId ?? 'tax-invoice',
       layoutConfig: (input.layoutConfig ?? undefined) as Prisma.InputJsonValue,
-      blockConfig: (input.blockConfig ?? undefined) as Prisma.InputJsonValue,
+      blockConfig: blocksForStorage(input.blockConfig),
       bankAccountId: bank?.id ?? null,
       /* Prisma reads `undefined` as "leave this column alone", which is
          exactly wrong when clearing: the previous snapshot would survive
@@ -793,7 +794,7 @@ export async function createInvoiceRecord(
  * series has no gaps and two sends of one draft cannot take two numbers.
  */
 export async function sendInvoiceTx(tx: Prisma.TransactionClient, id: string, userId: string | null): Promise<string> {
-  const inv = await tx.invoice.findFirst({ where: { id, deletedAt: null }, select: { invoiceNumber: true, status: true, invoiceDate: true } })
+  const inv = await tx.invoice.findFirst({ where: { id, deletedAt: null }, select: { invoiceNumber: true, status: true, invoiceDate: true, blockConfig: true } })
   if (!inv) throw ApiError.notFound('No such invoice.')
   const [blocker] = await invoiceSendBlockers(tx, id)
   if (blocker) throw ApiError.unprocessable(blocker.code, blocker.message)
@@ -802,7 +803,7 @@ export async function sendInvoiceTx(tx: Prisma.TransactionClient, id: string, us
   // first has already numbered it, and this one must not renumber it.
   const r = await tx.invoice.updateMany({
     where: { id, status: 'draft', deletedAt: null },
-    data: { status: 'sent', invoiceNumber, sentAt: new Date(), updatedBy: userId },
+    data: { status: 'sent', invoiceNumber, sentAt: new Date(), updatedBy: userId, blockConfig: blocksForStorage(inv.blockConfig) },
   })
   if (r.count === 0) {
     throw ApiError.conflict('invalid_transition', 'This invoice has already been sent.')

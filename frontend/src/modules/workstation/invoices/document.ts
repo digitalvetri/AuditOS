@@ -59,12 +59,13 @@ export const BLOCK_LABEL: Record<BlockKey, string> = {
 };
 
 /**
- * Bill To and Ship To share a row in the reference document, and the tax
- * summary sits beside Total-in-words/Notes. The renderer pairs them, so
- * reordering moves the pair — which is why these two are listed adjacently.
+ * The blocks a new invoice gets. No Ship To: the firm bills services, so there
+ * is nothing to deliver. Invoices already issued with one keep it (see
+ * savedBlocks). The tax summary sits beside
+ * Total-in-words/Notes; the renderer pairs them.
  */
 export const DEFAULT_BLOCKS: BlockKey[] = [
-  'company_header', 'invoice_title', 'invoice_meta', 'bill_to', 'ship_to',
+  'company_header', 'invoice_title', 'invoice_meta', 'bill_to',
   'items_table', 'total_in_words', 'notes', 'tax_summary',
   'bank_details', 'signature', 'footer',
 ];
@@ -74,6 +75,22 @@ export const blockId = () => `b${++seq}`;
 
 export const defaultBlocks = (): BlockSpec[] =>
   DEFAULT_BLOCKS.map((key) => ({ key, id: blockId(), enabled: true }));
+
+/** What an invoice stored without a block config was issued with: Bill To and Ship To. */
+export const legacyBlocks = (): BlockSpec[] =>
+  DEFAULT_BLOCKS
+    .flatMap((key): BlockKey[] => (key === 'bill_to' ? ['bill_to', 'ship_to'] : [key]))
+    .map((key) => ({ key, id: blockId(), enabled: true }));
+
+/**
+ * The blocks to show for a saved invoice. One that can still be edited drops
+ * Ship To; one already issued prints exactly as it was sent.
+ */
+export function savedBlocks(config: unknown, editable: boolean): BlockSpec[] {
+  const stored = Array.isArray(config) && config.length ? (config as BlockSpec[]) : null;
+  if (!editable) return stored ?? legacyBlocks();
+  return stored?.filter((b) => b.key !== 'ship_to') ?? defaultBlocks();
+}
 
 export const DEFAULT_FOOTER_NOTE = 'This is a computer generated invoice.';
 export const DEFAULT_NOTES = 'Thanks for your business.';

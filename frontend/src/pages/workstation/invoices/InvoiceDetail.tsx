@@ -11,8 +11,8 @@ import { creditNotesApi, CREDIT_NOTE_REASON_LABEL, type CreditNote } from '@/mod
 import { ListTable, ListRow, TD, StatusChip, Money, fmtDay } from '@/modules/workstation/listUi';
 import { downloadFile } from '@/modules/workstation/invoices/download';
 import {
-  DEFAULT_COMPANY, DEFAULT_LAYOUT, computeTotals, defaultBlocks, inrAmount, lineKey, stateName,
-  type BlockSpec, type CompanyInfo, type LayoutConfig,
+  DEFAULT_COMPANY, DEFAULT_LAYOUT, computeTotals, inrAmount, lineKey, savedBlocks, stateName,
+  type CompanyInfo, type LayoutConfig,
 } from '@/modules/workstation/invoices/document';
 import { InvoiceDocument, type InvoiceDoc } from './InvoiceDocument';
 import { PaymentLinksCard } from './PaymentLinksCard';
@@ -68,9 +68,7 @@ export function docFromInvoice(inv: Invoice): InvoiceDoc {
     discountPercent: i.discount_percent,
     gstRatePercent: i.gst_rate_percent,
   }));
-  const blocks = (Array.isArray(inv.block_config) && inv.block_config.length
-    ? (inv.block_config as unknown as BlockSpec[])
-    : defaultBlocks());
+  const blocks = savedBlocks(inv.block_config, inv.is_editable);
 
   return {
     layout: { ...DEFAULT_LAYOUT, ...cfg },
@@ -337,10 +335,7 @@ function Body({ inv }: { inv: Invoice }) {
               <Detail label="Name" value={inv.billing_name ?? '—'} />
               <Detail label="Address" value={inv.billing_address ?? '—'} />
               <Detail label="GSTIN" value={inv.customer_gstin ?? '—'} />
-              <Detail
-                label="Ship to"
-                value={inv.ship_same_as_bill ? 'Same as Bill To' : `${inv.shipping_name ?? ''}`}
-              />
+              {!inv.ship_same_as_bill ? <Detail label="Ship to" value={inv.shipping_name ?? '—'} /> : null}
               <span className="block text-12 text-neutral-500 mt-2">
                 A snapshot taken when the invoice was written. Editing the client master does not change it.
               </span>

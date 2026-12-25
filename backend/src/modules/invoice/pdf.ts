@@ -3,6 +3,7 @@ import type { Response } from 'express'
 import type { Prisma } from '@prisma/client'
 import QRCode from 'qrcode'
 import { invoiceAmountInWords } from './totals.js'
+import { readBlocks, withoutShipTo } from './blocks.js'
 import { resolveLogoBuffer } from '../pdf/logo.js'
 import { prisma } from '../../lib/prisma.js'
 
@@ -65,20 +66,6 @@ const fmtDay = (iso: string): string => {
   return y && m && d ? `${d}/${m}/${y}` : iso
 }
 
-interface BlockSpec { key: string; enabled?: boolean }
-
-/** The reference document's order, used when an invoice carries no config. */
-const DEFAULT_BLOCKS: BlockSpec[] = [
-  'company_header', 'invoice_title', 'invoice_meta', 'bill_to', 'ship_to',
-  'items_table', 'total_in_words', 'notes', 'tax_summary',
-  'bank_details', 'signature', 'footer',
-].map((key) => ({ key, enabled: true }))
-
-function readBlocks(raw: unknown): BlockSpec[] {
-  if (!Array.isArray(raw) || raw.length === 0) return DEFAULT_BLOCKS
-  return (raw as BlockSpec[]).filter((b) => b && typeof b.key === 'string')
-}
-
 export interface Company {
   name?: string; addressLine1?: string; addressLine2?: string; city?: string
   state?: string; pin?: string; phone?: string; email?: string; website?: string; gstin?: string
@@ -132,7 +119,7 @@ export async function streamInvoicePdf(res: Response, inv: InvoicePdfRow) {
    */
   const company: Company = { ...(await firmCompany()), ...(layout.company ?? {}) }
   const bank = (inv.bankSnapshot ?? null) as Bank | null
-  const blocks = readBlocks(inv.blockConfig)
+  const blocks = inv.status === 'draft' ? withoutShipTo(inv.blockConfig) : readBlocks(inv.blockConfig)
   const on = (k: string) => blocks.some((b) => b.key === k && b.enabled !== false)
   const inter = inv.isInterState
 
