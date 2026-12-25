@@ -633,6 +633,45 @@ function SavedMappingRow({
   const entries = Object.entries(mapping.columnMapJson)
     .sort(([a], [b]) => (a.length === b.length ? a.localeCompare(b) : a.length - b.length));
 
+  // Summary-level delete button so the operator doesn't have to expand
+  // the row every time they want to clear a stale mapping. The button
+  // uses onClick with stopPropagation to stay inside the summary without
+  // toggling the <details> expander.
+  const summaryDelete = !confirming ? (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setErr(null);
+        setConfirming(true);
+      }}
+      className="text-11 px-2 py-0.5 border border-neutral-300 text-neutral-600 rounded hover:bg-red-50 hover:border-red-300 hover:text-red-700"
+    >
+      Delete
+    </button>
+  ) : (
+    <span className="flex items-center gap-1.5">
+      <span className="text-11 text-neutral-700">Delete?</span>
+      <button
+        type="button"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); deleteMut.mutate(); }}
+        disabled={deleteMut.isPending}
+        className="text-11 px-2 py-0.5 border border-red-600 bg-red-600 text-white rounded disabled:opacity-50"
+      >
+        {deleteMut.isPending ? 'Deleting…' : 'Yes'}
+      </button>
+      <button
+        type="button"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setConfirming(false); }}
+        disabled={deleteMut.isPending}
+        className="text-11 px-2 py-0.5 border border-neutral-300 text-neutral-700 rounded hover:bg-neutral-50"
+      >
+        Cancel
+      </button>
+    </span>
+  );
+
   return (
     <li className="text-13 text-neutral-700 border border-transparent hover:border-neutral-200 rounded">
       <details>
@@ -646,6 +685,8 @@ function SavedMappingRow({
           <span className="text-neutral-500">·</span>
           <span className="text-neutral-500">{entries.length} columns mapped</span>
           <span className="text-neutral-400 ml-auto">v{mapping.version}</span>
+          {summaryDelete}
+          {err && <span className="text-11 text-red-700 ml-1">{err}</span>}
         </summary>
         <div className="px-5 pb-2 pt-1 space-y-2">
           <div className="text-12 text-neutral-500">
