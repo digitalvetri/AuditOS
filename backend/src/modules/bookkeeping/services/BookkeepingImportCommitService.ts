@@ -35,9 +35,13 @@ import { normalizeParty } from '../engine/partyMatch.js'
 import { voucherNums } from '../engine/paise.js'
 import type {
   DerivedBatch,
+  DerivedEntry,
   DerivedVoucher,
+  LedgerSnapshot,
   PartyProposal,
 } from '../engine/deriveVouchers.js'
+import { BookkeepingBootstrapService } from './BookkeepingBootstrapService.js'
+import { buildLedgerSnapshot } from './BookkeepingLedgerSnapshot.js'
 import type { ImportTarget } from './BookkeepingImportService.js'
 
 export type ExistenceStatus = 'new' | 'unchanged' | 'changed' | 'skip'
@@ -264,6 +268,16 @@ export async function commitBatch(
   let ledgersCreated = 0
   let totalPaise = 0
 
+  // Self-heal before we try to post anything. ensure() is idempotent and
+  // seeds primary groups + voucher types + the operational ledger set
+  // (Sales / Purchases / six GST + two Cess ledgers under Duties & Taxes).
+  // Without this, a row's tax entry can land with ledgerId:null — which
+  // postVoucher rejects — and the row quietly moves to `errors` while the
+  // commit is otherwise reported as success. That is the exact failure
+  // mode where "P&L and TB didn't match the file": GST-bearing vouchers
+  // were silently dropped.
+  const bootstrapResult = await BookkeepingBootstrapService.ensure(companyId)
+
   // Resolve party decisions to a name → ledgerId map. Auto-create any
   // proposal that has no decision but that the batch flagged as new.
   const partyLedgerByName = new Map<string, string>()
@@ -311,6 +325,31 @@ export async function commitBatch(
     input.batch.counts = reclassified.counts
   }
 
+  // Backfill any non-party entry whose ledgerId is still null. These are
+  // Sales / Purchases / GST / Cess lines that `deriveVouchers` built at
+  // preview time against an incomplete snapshot (e.g. the company was
+  // created before the operational-ledger seed shipped, or the operator
+  // deleted a ledger by hand between derive and commit). ensure() above
+  // already recreated them; here we just re-read the snapshot and plug
+  // the id back into every orphan entry so postVoucher doesn't reject
+  // the row. Anything still null after this is a genuine configuration
+  // problem — surface as a row error, don't silently skip.
+  const freshSnapshot = await buildLedgerSnapshot(prisma, companyId)
+  const unresolvedEntries: { rowNumber: number; label: string }[] = []
+  for (const voucher of input.batch.vouchers) {
+    for (const entry of voucher.entries) {
+      if (entry.ledgerId || entry.role === 'party') continue
+      const resolved = resolveEntryLedger(entry, voucher.type, freshSnapshot)
+      if (resolved) entry.ledgerId = resolved
+      else unresolvedEntries.push({ rowNumber: voucher.rowNumber, label: entry.displayLabel })
+    }
+  }
+  // Count the newly-seeded operational ledgers against the import — it's
+  // what the UI reports as "N ledgers created" and operators look for.
+  // ensure() returns exactly what it had to create on this run, so it
+  // never overcounts when the ledgers were already there last month.
+  ledgersCreated += bootstrapResult.gstLedgersCreated + bootstrapResult.operationalLedgersCreated
+
   const changedByRow = new Map(input.changedRowDecisions.map((d) => [d.rowNumber, d]))
 
   for (const voucher of input.batch.vouchers) {
@@ -346,6 +385,17 @@ export async function commitBatch(
     }
     if (!partyLedgerId) {
       errors.push({ rowNumber: voucher.rowNumber, message: `No ledger resolved for party "${voucher.partyName}".` })
+      continue
+    }
+
+    // If the self-heal pass couldn't resolve a non-party entry on this
+    // row, bail on the row rather than letting postVoucher reject with a
+    // confusing "ledger id required" deep in the engine. One row error
+    // per missing ledger label so the operator can see what to create.
+    const rowUnresolved = unresolvedEntries.filter((u) => u.rowNumber === voucher.rowNumber)
+    if (rowUnresolved.length > 0) {
+      const labels = Array.from(new Set(rowUnresolved.map((u) => u.label))).join(', ')
+      errors.push({ rowNumber: voucher.rowNumber, message: `Missing ledger(s): ${labels}. Create them under Duties & Taxes / Sales Accounts / Purchase Accounts and re-import.` })
       continue
     }
 
@@ -446,4 +496,29 @@ async function createPartyLedger(
 
 export function sha256Hex(bytes: Buffer): string {
   return crypto.createHash('sha256').update(bytes).digest('hex')
+}
+
+/**
+ * Non-party entry → the ledger id it should post to, based on the
+ * freshly-rebuilt snapshot. Cess is the only role where the side depends
+ * on the voucher type (sales row → Output Cess, purchase row → Input
+ * Cess); all other roles are side-unambiguous by name.
+ */
+function resolveEntryLedger(
+  entry: DerivedEntry,
+  voucherType: DerivedVoucher['type'],
+  snapshot: LedgerSnapshot,
+): string | null {
+  switch (entry.role) {
+    case 'sales': return snapshot.salesLedgerId
+    case 'purchase': return snapshot.purchaseLedgerId
+    case 'cgst_output': return snapshot.cgstOutputLedgerId
+    case 'sgst_output': return snapshot.sgstOutputLedgerId
+    case 'igst_output': return snapshot.igstOutputLedgerId
+    case 'cgst_input': return snapshot.cgstInputLedgerId
+    case 'sgst_input': return snapshot.sgstInputLedgerId
+    case 'igst_input': return snapshot.igstInputLedgerId
+    case 'cess': return voucherType === 'sales' ? snapshot.cessOutputLedgerId : snapshot.cessInputLedgerId
+    case 'party': return null // caller resolves these via partyLedgerByName
+  }
 }

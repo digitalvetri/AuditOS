@@ -86,8 +86,10 @@ export async function buildLedgerSnapshot(
     cgstOutputLedgerId: findByPatterns(duties, [/cgst/i, /output/i]),
     sgstOutputLedgerId: findByPatterns(duties, [/sgst/i, /output/i]),
     igstOutputLedgerId: findByPatterns(duties, [/igst/i, /output/i]),
+    cessOutputLedgerId: findByPatterns(duties, [/cess/i, /output/i]),
     cgstInputLedgerId: findByPatterns(duties, [/cgst/i, /input/i]),
     sgstInputLedgerId: findByPatterns(duties, [/sgst/i, /input/i]),
     igstInputLedgerId: findByPatterns(duties, [/igst/i, /input/i]),
+    cessInputLedgerId: findByPatterns(duties, [/cess/i, /input/i]),
   }
 }
