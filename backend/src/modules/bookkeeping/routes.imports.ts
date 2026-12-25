@@ -15,6 +15,7 @@ import {
   deleteMapping,
   isImportTarget,
   isMappableField,
+  cellToString,
   IMPORT_TARGETS,
   MAPPABLE_FIELDS,
   type ImportTarget,
@@ -262,7 +263,7 @@ export function registerBookkeepingImportRoutes(router: Router): void {
       for (let r = mapping.headerRow + 1; r <= ws.rowCount; r++) {
         const excelRow = ws.getRow(r)
         const vals: string[] = []
-        for (let c = 1; c <= width; c++) vals.push(String(excelRow.getCell(c).text ?? '').trim())
+        for (let c = 1; c <= width; c++) vals.push(cellToString(excelRow.getCell(c)))
         rows.push(vals)
       }
 

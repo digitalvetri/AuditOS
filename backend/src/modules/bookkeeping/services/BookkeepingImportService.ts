@@ -173,7 +173,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
   let effectiveMaxCol = 0
   for (let c = 1; c <= rawMaxCol; c++) {
     for (let r = 1; r <= scanRows; r++) {
-      const v = String(ws.getRow(r).getCell(c).text ?? '').trim()
+      const v = cellToString(ws.getRow(r).getCell(c))
       if (v !== '') { effectiveMaxCol = c; break }
     }
   }
@@ -189,7 +189,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
   for (let r = 1; r <= scanRows; r++) {
     let nonEmpty = 0
     for (let c = 1; c <= effectiveMaxCol; c++) {
-      if (String(ws.getRow(r).getCell(c).text ?? '').trim() !== '') nonEmpty++
+      if (cellToString(ws.getRow(r).getCell(c)) !== '') nonEmpty++
     }
     if (nonEmpty > bestNonEmpty) { bestNonEmpty = nonEmpty; headerRowIndex = r }
   }
@@ -198,7 +198,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
   const headerRow: string[] = []
   for (let c = 1; c <= effectiveMaxCol; c++) {
     columns.push(numberToColLetter(c))
-    headerRow.push(String(ws.getRow(headerRowIndex).getCell(c).text ?? '').trim())
+    headerRow.push(cellToString(ws.getRow(headerRowIndex).getCell(c)))
   }
   const sampleRows: string[][] = []
   const dataRows = Math.min(ws.rowCount, headerRowIndex + PREVIEW_ROWS)
@@ -206,7 +206,7 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
     const row = ws.getRow(r)
     const vals: string[] = []
     for (let c = 1; c <= effectiveMaxCol; c++) {
-      vals.push(String(row.getCell(c).text ?? '').trim())
+      vals.push(cellToString(row.getCell(c)))
     }
     sampleRows.push(vals)
   }
@@ -219,6 +219,33 @@ function previewSheet(ws: ExcelJS.Worksheet): SheetPreview {
     sampleRows,
     headerRowIndex,
   }
+}
+
+/**
+ * Read an Excel cell as a trimmed string the mapping/deriver can work
+ * with. Falls back to `.text` for anything but dates.
+ *
+ * The Date branch exists because ExcelJS renders a date-serial cell via
+ * `.text` as the JS Date `toString()` format ("Sat May 30 2026 05:30:00
+ * GMT+0530") whenever the cell has no explicit number format mask on it.
+ * The deriver's date parser only recognises ISO or DMY strings, so those
+ * rows used to bomb out with "Cannot parse date". Formatting the typed
+ * Date value as YYYY-MM-DD here makes the mapping tolerant of mixed
+ * files where some date cells have a mask ("1.04.2026") and others don't.
+ *
+ * UTC getters are correct: Excel stores dates in a TZ-less serial number
+ * and ExcelJS materialises them at UTC midnight. Local getters would
+ * shift by a day for operators east of GMT.
+ */
+export function cellToString(cell: ExcelJS.Cell): string {
+  const v = cell.value
+  if (v instanceof Date) {
+    const y = v.getUTCFullYear()
+    const m = String(v.getUTCMonth() + 1).padStart(2, '0')
+    const d = String(v.getUTCDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+  return String(cell.text ?? '').trim()
 }
 
 /** Excel column letters: 1→A, 27→AA, 703→AAA, … */
