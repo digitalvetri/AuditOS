@@ -148,6 +148,29 @@ describe('cancelling', () => {
   })
 })
 
+describe('Ship To', () => {
+  const keys = (r: { block_config: { key: string }[] }) => r.block_config.map((b) => b.key)
+  const old = [{ key: 'bill_to', enabled: true }, { key: 'ship_to', enabled: true }, { key: 'items_table', enabled: true }]
+
+  it('is dropped from a new invoice, with or without a layout sent', async () => {
+    expect(keys(await draft({ block_config: old }))).toEqual(['bill_to', 'items_table'])
+    const bare = keys(await draft())
+    expect(bare).toContain('bill_to')
+    expect(bare).not.toContain('ship_to')
+  })
+
+  it('is dropped when an older draft is sent, and kept on an invoice already issued', async () => {
+    const d = await draft()
+    await prisma.invoice.update({ where: { id: d.id }, data: { blockConfig: old } })
+    const sent = await api(`/api/invoices/${d.id}/send`, { method: 'POST', body: {} })
+    expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300)
+    expect(keys((await api(`/api/invoices/${d.id}`)).body)).toEqual(['bill_to', 'items_table'])
+
+    await prisma.invoice.update({ where: { id: d.id }, data: { blockConfig: old } })
+    expect(keys((await api(`/api/invoices/${d.id}`)).body)).toContain('ship_to')
+  })
+})
+
 describe('tax split', () => {
   it('"false" is false when the server cannot tell the states apart', async () => {
     const r = await draft({ is_inter_state: 'false', ship_same_as_bill: 'false', shipping_name: 'Depot' })
