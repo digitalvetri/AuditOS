@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => {
         srcDir: 'src',
         filename: 'sw.ts',
         injectRegister: false,
-        registerType: 'prompt',
+        registerType: 'autoUpdate',
         devOptions: { enabled: true, type: 'module', navigateFallback: 'index.html' },
         injectManifest: {
           globPatterns: ['**/*.{js,css,html,woff2,svg,png,ico,webmanifest}'],
