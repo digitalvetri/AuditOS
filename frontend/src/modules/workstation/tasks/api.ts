@@ -107,7 +107,8 @@ export interface EmployeeWorkRow {
 /** Tasks → Daily report (backend task/daily-report.ts). */
 export interface DailyTask {
   task_id: string; title: string; client: string | null; service: string | null; status: string;
-  work_minutes: number; break_minutes: number; pause_minutes: number;
+  /** work: inside the working day; outside: timer time beyond it, not counted. */
+  work_minutes: number; outside_minutes: number; break_minutes: number; pause_minutes: number;
   sessions: { started_at: string; ended_at: string | null; minutes: number; closed_by: string | null }[];
   running: boolean; running_since: string | null; left_running: boolean; completed_today: boolean;
   estimated_minutes: number | null; total_minutes: number;
@@ -115,7 +116,8 @@ export interface DailyTask {
 export interface DailyEmployee {
   employee_id: string; name: string; code: string; role: string | null;
   check_in: string | null; check_out: string | null; present_minutes: number | null;
-  work_minutes: number; break_minutes: number; pause_minutes: number;
+  full_day_minutes: number;
+  work_minutes: number; outside_minutes: number; break_minutes: number; pause_minutes: number;
   tasks_worked: number; tasks_completed: number; working_on: string | null; timer_warning: boolean;
   tasks: DailyTask[];
 }
