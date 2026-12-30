@@ -1596,7 +1596,7 @@ model TaskTimeSession {
   sessionType     String    @default("work")
   /// start | resume — why this session opened.
   openedBy        String    @default("start")
-  /// pause | complete | cancel — why it closed. Null while open.
+  /// pause | break | complete | cancel | office_hours — why it closed. Null while open.
   closedBy        String?
 
   task     Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)

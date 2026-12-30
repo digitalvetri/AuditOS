@@ -229,6 +229,32 @@ export async function pauseTask(taskId: string, actor: TaskActor, now: Date = ne
   })
 }
 
+/**
+ * AUTO-STOP — pause a task whose timer outlived the working day (see
+ * office-hours-stop.ts). `at` is when the day ended, not when this ran.
+ * Does nothing, and returns false, if that session was closed meanwhile.
+ */
+export async function autoStopSession(sessionId: string, at: Date): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const s = await tx.taskTimeSession.findUniqueOrThrow({ where: { id: sessionId }, include: { task: { select: { status: true } } } })
+    const closed = await tx.taskTimeSession.updateMany({
+      where: { id: sessionId, endedAt: null },
+      data: { endedAt: at, durationMinutes: minutesBetween(s.startedAt, at), closedBy: 'office_hours' },
+    })
+    if (closed.count === 0) return false
+    const totals = await recomputeTotals(tx, s.taskId, at)
+    const running = normaliseStatus(s.task.status) === 'in_progress'
+    await tx.task.update({ where: { id: s.taskId }, data: { ...(running ? { status: 'paused' } : {}), ...totals } })
+    await tx.taskAuditLog.create({
+      data: {
+        taskId: s.taskId, action: 'task_paused', oldStatus: s.task.status, newStatus: running ? 'paused' : s.task.status,
+        metaJson: JSON.stringify({ at: at.toISOString(), actual_minutes: totals.actualMinutes, kind: 'office_hours' }),
+      },
+    })
+    return true
+  })
+}
+
 /** RESUME — open a NEW session. Previous sessions are never touched. */
 export async function resumeTask(taskId: string, actor: TaskActor, now: Date = new Date()) {
   return prisma.$transaction(async (tx) => {

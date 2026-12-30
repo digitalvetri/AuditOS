@@ -544,7 +544,7 @@ export const TaskService = {
  * writes to — so the bell the user already has picks these up. A failure
  * here must never fail the task operation that caused it.
  */
-async function notify(employeeId: string, input: { title: string; body: string; entityId: string }) {
+export async function notify(employeeId: string, input: { title: string; body: string; entityId: string }) {
   try {
     const employee = await prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true } })
     if (!employee) return

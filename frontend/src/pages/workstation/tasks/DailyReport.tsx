@@ -1,7 +1,7 @@
 /**
  * /workstation/tasks/daily-report — one card per employee for one day: their
- * attendance, every task they worked on and its time, breaks and pauses
- * apart. The page's own link (no ?date) always opens on today, so it can be
+ * tasks by client, when they worked on each and for how long. Only time in the
+ * working day counts; timer time outside it is noted apart. The page's own link (no ?date) always opens on today, so it can be
  * sent to Admins once and opened every day; it is behind their login.
  * Figures come from the server (backend task/daily-report.ts).
  */
@@ -16,6 +16,8 @@ import { istToday } from '@/lib/dates';
 
 const dayTime = (iso: string) =>
   new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
 const longDate = (d: string) =>
   new Date(`${d}T00:00:00+05:30`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
 const shift = (d: string, days: number) => {
@@ -110,7 +112,7 @@ function ReportBody({ employees, search, onlyWorked }: { employees: DailyEmploye
   // Only tasks with time worked that day, or finished that day.
   const rows = useMemo(() => employees
     .filter((e) => !search.trim() || e.name.toLowerCase().includes(search.trim().toLowerCase()))
-    .map((e) => ({ ...e, tasks: e.tasks.filter((t) => t.work_minutes > 0 || t.completed_today) }))
+    .map((e) => ({ ...e, tasks: e.tasks.filter((t) => t.work_minutes > 0 || t.outside_minutes > 0 || t.completed_today) }))
     .filter((e) => !onlyWorked || e.tasks.length > 0)
     .sort((a, b) => b.work_minutes - a.work_minutes || a.name.localeCompare(b.name)), [employees, search, onlyWorked]);
   const total = employees.reduce((n, e) => n + e.work_minutes, 0);
@@ -121,6 +123,7 @@ function ReportBody({ employees, search, onlyWorked }: { employees: DailyEmploye
       <p className="text-13 text-neutral-600">
         <b className="text-neutral-900">{worked}</b> of {employees.length} employees worked on tasks ·
         total <b className="text-neutral-900">{formatMinutes(total)}</b>
+        <span className="block text-12 text-neutral-500">Counts task time between check-in and check-out, or office hours when either is missing.</span>
       </p>
       {rows.length === 0 ? <p className="text-13 text-neutral-500">No one matches.</p> : (
         <div className="bg-white border border-neutral-200 rounded-lg overflow-x-auto">
@@ -128,8 +131,9 @@ function ReportBody({ employees, search, onlyWorked }: { employees: DailyEmploye
             <thead className="border-b border-neutral-200 bg-neutral-50">
               <tr>
                 <th className={th}>Employee</th>
-                <th className={th}>Task</th>
                 <th className={th}>Client</th>
+                <th className={th}>Task</th>
+                <th className={th}>Worked at</th>
                 <th className={`${th} text-right`}>Time spent</th>
                 <th className={th}>Status</th>
               </tr>
@@ -145,7 +149,7 @@ function ReportBody({ employees, search, onlyWorked }: { employees: DailyEmploye
 function EmployeeRows({ e }: { e: DailyEmployee }) {
   const n = Math.max(1, e.tasks.length);
   const name = (
-    <td className={`${td} font-medium text-neutral-900 whitespace-nowrap`} rowSpan={n + (e.tasks.length > 1 ? 1 : 0)}>
+    <td className={`${td} font-medium text-neutral-900 whitespace-nowrap`} rowSpan={n + (e.tasks.length > 0 ? 1 : 0)}>
       {e.name}
       <div className="text-12 font-normal text-neutral-500">{e.role ?? e.code}</div>
     </td>
@@ -155,21 +159,31 @@ function EmployeeRows({ e }: { e: DailyEmployee }) {
       {e.tasks.length === 0 ? (
         <tr>
           {name}
-          <td className={`${td} text-neutral-400`} colSpan={4}>No task time recorded</td>
+          <td className={`${td} text-neutral-400`} colSpan={5}>No task time recorded</td>
         </tr>
       ) : e.tasks.map((t, i) => (
         <tr key={t.task_id} className="border-b border-neutral-50">
           {i === 0 ? name : null}
+          <td className={td}>{t.client ?? '—'}</td>
           <td className={`${td} max-w-[320px]`}>
             <Link to={`/workstation/tasks/${t.task_id}`} className="text-primary hover:underline">{t.title}</Link>
           </td>
-          <td className={td}>{t.client ?? '—'}</td>
+          <td className={`${td} whitespace-nowrap text-neutral-600`}>
+            {t.sessions.length === 0 ? '—' : t.sessions.map((s) => (
+              <div key={s.started_at}>{clock(s.started_at)} – {s.ended_at ? clock(s.ended_at) : 'now'}</div>
+            ))}
+          </td>
           <td className={`${num} font-medium`}>
             {formatMinutes(t.work_minutes)}
             {t.left_running ? (
-              <span className="ml-1 inline-flex align-middle text-amber-600" title={t.running_since ? `Timer left running since ${dayTime(t.running_since)}: this time is probably too high.` : 'Timer left running'}>
+              <span className="ml-1 inline-flex align-middle text-amber-600" title={t.running_since ? `Timer left running since ${dayTime(t.running_since)}.` : 'Timer left running'}>
                 <AlertTriangle size={13} />
               </span>
+            ) : null}
+            {t.outside_minutes > 0 ? (
+              <div className="text-12 font-normal text-amber-700" title="The timer ran outside check-in to check-out (or office hours). Not counted here; still in the task's total.">
+                +{formatMinutes(t.outside_minutes)} outside hours
+              </div>
             ) : null}
           </td>
           <td className={`${td} whitespace-nowrap`}>
@@ -177,10 +191,12 @@ function EmployeeRows({ e }: { e: DailyEmployee }) {
           </td>
         </tr>
       ))}
-      {e.tasks.length > 1 ? (
+      {e.tasks.length > 0 ? (
         <tr className="bg-neutral-50/60">
-          <td className={`${td} text-right text-12 text-neutral-500`} colSpan={2}>Total</td>
-          <td className={`${num} font-semibold`}>{formatMinutes(e.work_minutes)}</td>
+          <td className={`${td} text-right text-12 text-neutral-500`} colSpan={3}>Total</td>
+          <td className={`${num} font-semibold`}>
+            {formatMinutes(e.work_minutes)} <span className="font-normal text-neutral-500">of {formatMinutes(e.full_day_minutes)}</span>
+          </td>
           <td className={td} />
         </tr>
       ) : null}

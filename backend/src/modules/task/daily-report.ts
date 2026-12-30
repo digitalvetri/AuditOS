@@ -4,6 +4,7 @@ import type { Session } from '../../platform/auth.js'
 import type { Scope } from '../../platform/rbac/matrix.js'
 import { taskScopeWhere } from './service.js'
 import { normaliseStatus } from './engine.js'
+import { DEFAULT_RULES } from '../../domain/attendanceStatus.js'
 
 /**
  * DAILY WORK REPORT — Tasks → Daily report (/workstation/tasks/daily-report).
@@ -12,8 +13,12 @@ import { normaliseStatus } from './engine.js'
  * tasks they worked on and the minutes of each, breaks and pauses apart.
  * Admins are sent the page's link; it opens on today, behind their login.
  *
- * Minutes come from TaskTimeSession, clipped to the day: a session that ran
- * across midnight counts on both days, only its share on each. A session
+ * Minutes come from TaskTimeSession, clipped to the person's WORKING DAY:
+ * check-in to check-out, or the office hours (Settings → Office hours) where
+ * either is missing. A timer left on overnight therefore adds nothing to
+ * work_minutes; that time is reported apart as outside_minutes, so real
+ * evening work stays visible. Only this report clips to the working day: the
+ * task's own total, used for billing, is untouched. A session
  * still open counts up to now and is marked running, since this page is
  * read during the day. Break and pause are the gaps after a session closed
  * by Break or Pause, up to the next session (or now / the day's end); they
@@ -31,9 +36,13 @@ export interface DailyTask {
   client: string | null
   service: string | null
   status: string
+  /** Inside the working day. */
   work_minutes: number
+  /** Timer time that day outside the working day. Not in work_minutes. */
+  outside_minutes: number
   break_minutes: number
   pause_minutes: number
+  /** The counted stretches, clipped to the working day. ended_at null = still going. */
   sessions: { started_at: string; ended_at: string | null; minutes: number; closed_by: string | null }[]
   running: boolean
   /** When the open session started, if running. */
@@ -55,7 +64,10 @@ export interface DailyEmployee {
   check_out: string | null
   /** Check-in to check-out (or now, today). Null when not checked in. */
   present_minutes: number | null
+  /** A full day's hours on their work schedule, in minutes. */
+  full_day_minutes: number
   work_minutes: number
+  outside_minutes: number
   break_minutes: number
   pause_minutes: number
   tasks_worked: number
@@ -98,7 +110,9 @@ export async function dailyReport(session: Session, scope: Scope, date: string, 
   const employees = await prisma.employee.findMany({
     where: employeeWhere,
     orderBy: { fullName: 'asc' },
-    select: { id: true, fullName: true, employeeCode: true, user: { select: { role: { select: { name: true } } } } },
+    select: { id: true, fullName: true, employeeCode: true, user: { select: { role: { select: { name: true } } } },
+      workSchedule: { select: { standardStart: true, standardEnd: true, fullDayHours: true } },
+    },
   })
   const ids = employees.map((e) => e.id)
   if (isFuture || !ids.length) return { date, generated_at: now.toISOString(), employees: [] as DailyEmployee[] }
@@ -153,11 +167,21 @@ export async function dailyReport(session: Session, scope: Scope, date: string, 
   type TaskInfo = (typeof completed)[number]
   const blank = (t: TaskInfo): DailyTask => ({
     task_id: t.id, title: t.title, client: t.client?.companyName ?? null, service: t.clientService?.service.name ?? null,
-    status: normaliseStatus(t.status), work_minutes: 0, break_minutes: 0, pause_minutes: 0, sessions: [], running: false,
+    status: normaliseStatus(t.status), work_minutes: 0, outside_minutes: 0, break_minutes: 0, pause_minutes: 0, sessions: [], running: false,
     running_since: null, left_running: false,
     completed_today: !!t.completedAt && t.completedAt.getTime() >= start && t.completedAt.getTime() < start + DAY,
     estimated_minutes: t.estimatedMinutes, total_minutes: t.actualMinutes,
   })
+
+  const att = new Map(attendance.map((a) => [a.employeeId, a]))
+  // Each person's working day, in ms, never past the day or now.
+  const clock = (hhmm: string) => new Date(`${date}T${hhmm}:00+05:30`).getTime()
+  const workingDay = new Map(employees.map((e) => {
+    const a = att.get(e.id)
+    const from = a?.checkInAt?.getTime() ?? clock(e.workSchedule?.standardStart ?? DEFAULT_RULES.standardStart)
+    const to = a?.checkOutAt?.getTime() ?? clock(e.workSchedule?.standardEnd ?? DEFAULT_RULES.standardEnd)
+    return [e.id, { from: Math.max(from, start), to: Math.min(to, end) }] as const
+  }))
 
   const byEmployee = new Map<string, Map<string, DailyTask>>(ids.map((id) => [id, new Map()]))
   for (const s of sessions) {
@@ -167,10 +191,17 @@ export async function dailyReport(session: Session, scope: Scope, date: string, 
     tasks.set(s.taskId, row)
     const s0 = s.startedAt.getTime()
     const s1 = s.endedAt ? s.endedAt.getTime() : now.getTime()
-    const worked = overlap(s0, s1, start, end)
-    if (worked > 0 || s0 >= start) {
-      row.work_minutes += mins(worked)
-      row.sessions.push({ started_at: s.startedAt.toISOString(), ended_at: s.endedAt?.toISOString() ?? null, minutes: mins(worked), closed_by: s.closedBy })
+    const day = workingDay.get(s.employeeId)!
+    const worked = overlap(s0, s1, day.from, day.to)
+    row.work_minutes += mins(worked)
+    row.outside_minutes += mins(overlap(s0, s1, start, end) - worked)
+    if (worked > 0) {
+      const stillGoing = !s.endedAt && day.to === now.getTime()
+      row.sessions.push({
+        started_at: new Date(Math.max(s0, day.from)).toISOString(),
+        ended_at: stillGoing ? null : new Date(Math.min(s1, day.to)).toISOString(),
+        minutes: mins(worked), closed_by: s.closedBy,
+      })
     }
     if (!s.endedAt) {
       row.running = true
@@ -190,13 +221,12 @@ export async function dailyReport(session: Session, scope: Scope, date: string, 
     if (tasks && !tasks.has(t.id)) tasks.set(t.id, blank(t))
   }
 
-  const att = new Map(attendance.map((a) => [a.employeeId, a]))
   const out: DailyEmployee[] = employees.map((e) => {
     const tasks = [...(byEmployee.get(e.id)?.values() ?? [])].sort((a, b) => b.work_minutes - a.work_minutes)
     const a = att.get(e.id)
     const inAt = a?.checkInAt?.getTime() ?? null
     const outAt = a?.checkOutAt?.getTime() ?? (inAt ? end : null)
-    const sum = (k: 'work_minutes' | 'break_minutes' | 'pause_minutes') => tasks.reduce((n, t) => n + t[k], 0)
+    const sum = (k: 'work_minutes' | 'outside_minutes' | 'break_minutes' | 'pause_minutes') => tasks.reduce((n, t) => n + t[k], 0)
     return {
       employee_id: e.id,
       name: e.fullName,
@@ -205,7 +235,9 @@ export async function dailyReport(session: Session, scope: Scope, date: string, 
       check_in: a?.checkInAt?.toISOString() ?? null,
       check_out: a?.checkOutAt?.toISOString() ?? null,
       present_minutes: inAt && outAt ? mins(Math.max(0, outAt - inAt)) : null,
+      full_day_minutes: Math.round((e.workSchedule?.fullDayHours ?? 8) * 60),
       work_minutes: sum('work_minutes'),
+      outside_minutes: sum('outside_minutes'),
       break_minutes: sum('break_minutes'),
       pause_minutes: sum('pause_minutes'),
       tasks_worked: tasks.filter((t) => t.work_minutes > 0).length,

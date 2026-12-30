@@ -182,7 +182,7 @@ export function TaskDetailPage() {
                               </div>
                               <div className="text-11 text-neutral-500">
                                 {s.employee_name} · {new Date(s.started_at).toLocaleDateString('en-IN')}
-                                {s.closed_by ? ` · closed on ${s.closed_by}` : ''}
+                                {s.closed_by ? s.closed_by === 'office_hours' ? ' · stopped automatically, working hours ended' : ` · closed on ${s.closed_by}` : ''}
                               </div>
                             </div>
                             <span className="text-13 tabular-nums">
@@ -356,6 +356,9 @@ function humanAction(action: string, meta?: unknown): string {
   // "waiting on the client" at a glance.
   if (action === 'task_paused' && meta && typeof meta === 'object' && (meta as { kind?: string }).kind === 'break') {
     return 'Break';
+  }
+  if (action === 'task_paused' && meta && typeof meta === 'object' && (meta as { kind?: string }).kind === 'office_hours') {
+    return 'Paused automatically: working hours ended';
   }
   return map[action] ?? action.replace(/_/g, ' ');
 }
