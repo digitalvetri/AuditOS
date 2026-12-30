@@ -4,6 +4,7 @@ import { createApp } from './app.js'
 import { attachRealtime } from './modules/messages/realtime.js'
 import { prisma } from './lib/prisma.js'
 import { applyTaskInvariants } from './modules/task/db/invariants.js'
+import { startTaskTimerStopScheduler } from './modules/task/office-hours-stop.js'
 import { applyPayrollInvariants } from './modules/payroll/db/invariants.js'
 import { backfillInvoicePayments } from './modules/invoice/payments.js'
 import { startEinvoiceEwbScheduler } from './modules/workstation/einvoice-ewb/scheduler.js'
@@ -64,6 +65,8 @@ startAuditReminderScheduler(prisma)
 startFollowUpReminderScheduler(prisma)
 // Daily audit-log hash-chain verification; Admins are alerted if it breaks.
 startAuditChainScheduler(prisma)
+// Task timers still running when working hours end are paused (Settings → Office hours).
+startTaskTimerStopScheduler()
 
 http.listen(env.port, () => {
   // Bank statements a restart interrupted mid-read are read again, not left "queued".
